@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Outils
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Donnees du projet (PDF sources, textes, audio, base de donnees)
+data/
+
+# Fichiers temporaires
+*.log
+.DS_Store
