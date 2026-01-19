@@ -1,6 +1,0 @@
-num2words
-nltk
-fastapi[standard]
-edge-tts
-python-multipart
-d
