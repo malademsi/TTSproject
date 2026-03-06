@@ -15,13 +15,14 @@ import pymupdf
 
 from audiobook.errors import CorruptPdfError, PasswordRequiredError
 from audiobook.logging_utils import get_logger
-from audiobook.models import Block, Page
+from audiobook.models import Block, Page, TocEntry
 
 LOGGER = get_logger(__name__)
 
 #: Bits de style dans `span["flags"]` (PyMuPDF).
 _FLAG_ITALIC = 1 << 1
 _FLAG_BOLD = 1 << 4
+_FLAG_SUPERSCRIPT = 1 << 0
 
 
 def open_document(pdf_path: Path) -> pymupdf.Document:
@@ -66,12 +67,14 @@ def _spans_to_block(
     font_name = _span_font_name(spans)
     bold = any(flag & _FLAG_BOLD for flag in flags) or "bold" in font_name.lower()
     italic = any(flag & _FLAG_ITALIC for flag in flags) or "italic" in font_name.lower()
+    superscript = any(flag & _FLAG_SUPERSCRIPT for flag in flags)
     return Block(
         text=text,
         bbox=(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
         font_size=max(sizes) if sizes else 0.0,
         bold=bold,
         italic=italic,
+        superscript=superscript,
         block_no=block_no,
         line_no=line_no,
         page_no=page_no,
@@ -134,3 +137,21 @@ def document_metadata(pdf_path: Path) -> dict[str, Any]:
     finally:
         document.close()
     return {key: value for key, value in metadata.items() if value}
+
+
+def document_toc(pdf_path: Path) -> list[TocEntry]:
+    """Signets du PDF (table des matières interne)."""
+    document = open_document(Path(pdf_path))
+    try:
+        raw_toc = document.get_toc(simple=True) or []
+    finally:
+        document.close()
+    entries: list[TocEntry] = []
+    for item in raw_toc:
+        if len(item) < 3:
+            continue
+        level, title, page = int(item[0]), str(item[1]), int(item[2])
+        if page < 1:
+            continue
+        entries.append(TocEntry(level=level, title=title, page=page))
+    return entries

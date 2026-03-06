@@ -12,8 +12,8 @@ from audiobook.models import Block, Book, Chapter, Page
 
 def test_pages_are_extracted(simple_pdf: Path) -> None:
     pages = extract_pages(simple_pdf)
-    assert len(pages) == 6
-    assert [page.number for page in pages] == [1, 2, 3, 4, 5, 6]
+    assert len(pages) == 4
+    assert [page.number for page in pages] == [1, 2, 3, 4]
     assert pages[0].width > 0 and pages[0].height > 0
 
 

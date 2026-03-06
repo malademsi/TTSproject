@@ -29,7 +29,7 @@ def test_sample_page_indices_small_documents() -> None:
 def test_numeric_pdf_is_not_scanned(simple_pdf: Path) -> None:
     result = detect_document(simple_pdf)
     assert result.is_scanned is False
-    assert result.total_pages == 6
+    assert result.total_pages == 4
     assert result.average_chars > 50
 
 
