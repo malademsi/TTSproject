@@ -26,6 +26,7 @@ class Block:
     font_size: float = 0.0
     bold: bool = False
     italic: bool = False
+    superscript: bool = False
     block_no: int = 0
     line_no: int = 0
     page_no: int = 0
@@ -64,6 +65,7 @@ class Block:
             "font_size": round(self.font_size, 2),
             "bold": self.bold,
             "italic": self.italic,
+            "superscript": self.superscript,
             "block_no": self.block_no,
             "line_no": self.line_no,
             "page_no": self.page_no,
@@ -81,6 +83,7 @@ class Block:
             font_size=float(data.get("font_size", 0.0)),
             bold=bool(data.get("bold", False)),
             italic=bool(data.get("italic", False)),
+            superscript=bool(data.get("superscript", False)),
             block_no=int(data.get("block_no", 0)),
             line_no=int(data.get("line_no", 0)),
             page_no=int(data.get("page_no", 0)),
@@ -137,6 +140,8 @@ class Chapter:
     end_page: int = 0
     paragraphs: list[str] = field(default_factory=list)
     source: str = ""  # signets | police | motif
+    excluded: bool = False
+    excluded_reason: str = ""
 
     @property
     def text(self) -> str:
@@ -157,6 +162,8 @@ class Chapter:
             "end_page": self.end_page,
             "paragraphs": list(self.paragraphs),
             "source": self.source,
+            "excluded": self.excluded,
+            "excluded_reason": self.excluded_reason,
         }
 
     @classmethod
@@ -169,6 +176,8 @@ class Chapter:
             end_page=int(data.get("end_page", 0)),
             paragraphs=[str(item) for item in data.get("paragraphs", [])],
             source=str(data.get("source", "")),
+            excluded=bool(data.get("excluded", False)),
+            excluded_reason=str(data.get("excluded_reason", "")),
         )
 
 
@@ -216,6 +225,19 @@ class Segment:
             error=str(data.get("error", "")),
             attempts=int(data.get("attempts", 0)),
         )
+
+
+@dataclass(slots=True)
+class TocEntry:
+    """Une entrée de signet du PDF."""
+
+    level: int
+    title: str
+    page: int
+
+    def to_dict(self) -> dict[str, Any]:
+        """Sérialise l'entrée."""
+        return {"level": self.level, "title": self.title, "page": self.page}
 
 
 @dataclass(slots=True)
