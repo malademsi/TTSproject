@@ -2,6 +2,7 @@
 
 Commandes :
     extract   extrait le texte d'un PDF (pages + blocs) au format JSON
+    clean     nettoie le texte et l'enregistre (chapitres + book.json)
     doctor    diagnostic des dépendances système
 """
 
@@ -69,6 +70,89 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         output_path,
     )
     print(f"{book_id} : {len(pages)} page(s) extraites -> {output_path}")
+    return 0
+
+
+def _parse_pages(value: str | None) -> set[int]:
+    """Parse une liste de numéros de page (« 1,4-6 »)."""
+    pages: set[int] = set()
+    if not value:
+        return pages
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start, _, end = part.partition("-")
+            try:
+                pages.update(range(int(start), int(end) + 1))
+            except ValueError:
+                LOGGER.warning("Intervalle de pages ignoré : %s", part)
+            continue
+        try:
+            pages.add(int(part))
+        except ValueError:
+            LOGGER.warning("Numéro de page ignoré : %s", part)
+    return pages
+
+
+def _cmd_clean(args: argparse.Namespace) -> int:
+    """Nettoie le texte d'un PDF et enregistre les chapitres sur disque."""
+    from audiobook.clean import clean_document, save_clean_result
+    from audiobook.extract.detect import detect_document
+    from audiobook.extract.ocr import ensure_text_layer
+    from audiobook.extract.pdf_text import document_metadata, document_toc, extract_pages
+
+    config = get_config()
+    config.ensure_dirs()
+
+    pdf_path = Path(args.pdf).expanduser().resolve()
+    if not pdf_path.exists():
+        LOGGER.error("PDF introuvable : %s", pdf_path)
+        return 2
+
+    book_id = args.book_id or book_id_for(pdf_path)
+    book_dir = config.book_dir(book_id)
+    book_dir.mkdir(parents=True, exist_ok=True)
+
+    detection = detect_document(pdf_path)
+    text_pdf = ensure_text_layer(pdf_path, book_dir)
+    pages = extract_pages(text_pdf)
+    toc = document_toc(text_pdf)
+    metadata = document_metadata(pdf_path)
+    title = metadata.get("title") or pdf_path.stem
+    author = metadata.get("author") or ""
+
+    result = clean_document(
+        pages,
+        toc=toc,
+        footnote_mode=args.footnotes,
+        excluded_pages=_parse_pages(args.exclude_pages),
+    )
+    book_path = save_clean_result(
+        book_id,
+        result.chapters,
+        result.report,
+        title=title,
+        author=author,
+        source_pdf=str(pdf_path),
+        metadata=metadata,
+        config=config,
+    )
+
+    report = result.report
+    print(
+        f"{book_id} : {report.chapter_count} chapitre(s), "
+        f"{report.paragraph_count} paragraphe(s), "
+        f"{report.running_titles_removed} en-tête(s), "
+        f"{report.page_numbers_removed} numéro(s) de page, "
+        f"{report.footnotes_removed} note(s), "
+        f"{report.hyphens_joined} césure(s) recollée(s) -> {book_path}"
+    )
+    if detection.is_scanned:
+        print("PDF détecté comme scanné : le texte provient de l'OCR.")
+    for warning in report.warnings:
+        print(f"Avertissement : {warning}")
     return 0
 
 
@@ -143,6 +227,21 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--output", "-o", help="Fichier JSON de sortie")
     extract.add_argument("--book-id", help="Identifiant du livre (défaut : automatique)")
     extract.set_defaults(func=_cmd_extract)
+
+    clean = subparsers.add_parser("clean", help="Nettoyer le texte et enregistrer les chapitres")
+    clean.add_argument("pdf", help="Chemin du PDF source")
+    clean.add_argument("--book-id", help="Identifiant du livre (défaut : automatique)")
+    clean.add_argument(
+        "--footnotes",
+        choices=["ignore", "inline", "end_of_chapter"],
+        default="ignore",
+        help="Traitement des notes de bas de page (défaut : ignore)",
+    )
+    clean.add_argument(
+        "--exclude-pages",
+        help="Pages à exclure du texte, ex. « 1,2,4-6 »",
+    )
+    clean.set_defaults(func=_cmd_clean)
 
     doctor = subparsers.add_parser("doctor", help="Diagnostic des dépendances système")
     doctor.set_defaults(func=_cmd_doctor)

@@ -11,6 +11,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 SIMPLE_PDF = FIXTURES / "numerique_simple.pdf"
 HEADERS_PDF = FIXTURES / "numerique_en_tetes.pdf"
+SECOND_LAYOUT_PDF = FIXTURES / "numerique_mise_en_page_2.pdf"
 SCANNED_PDF = FIXTURES / "scanne.pdf"
 
 
@@ -39,6 +40,12 @@ def headers_pdf() -> Path:
 def scanned_pdf() -> Path:
     """PDF image sans couche de texte."""
     return SCANNED_PDF
+
+
+@pytest.fixture
+def second_layout_pdf() -> Path:
+    """PDF avec une autre mise en page (retraits, signets, table des matières)."""
+    return SECOND_LAYOUT_PDF
 
 
 @pytest.fixture
