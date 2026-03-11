@@ -1,9 +1,9 @@
 # audiobook — Convertisseur PDF → livre audio (français)
 
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
-Tout est treatment local : aucune donnée ne quitte la machine, aucun coût récurrent.
+Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phase 1 terminée** (socle + extraction du texte).
+> État d'avancement : **phases 1 et 2 terminées** (socle, extraction du texte, nettoyage et structure).
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -11,7 +11,7 @@ Tout est treatment local : aucune donnée ne quitte la machine, aucun coût réc
 | Phase | Contenu | État |
 |---|---|---|
 | 1 | Socle du projet, extraction du texte (PyMuPDF), détection numérique/scanné, OCR (OCRmyPDF) | ✅ |
-| 2 | Nettoyage (en-têtes, césures, paragraphes, notes) et détection des chapitres | ⏳ |
+| 2 | Nettoyage (en-têtes, césures, paragraphes, notes) et détection des chapitres | ✅ |
 | 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ⏳ |
 | 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ⏳ |
 | 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ⏳ |
@@ -38,7 +38,7 @@ make install          # installe le paquet + les outils de développement
 make install-all      # + piper-tts (voix) + gradio (interface)
 ```
 
-## Utilisation (phase 1)
+## Utilisation (phases 1 et 2)
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
@@ -47,9 +47,20 @@ python -m audiobook extract livre.pdf
 # Résultat : data/books/<book_id>/extracted.json
 #           { "pages": [ { "number": 1, "blocks": [ { "text", "bbox", "font_size", ... } ] } ] }
 
+# Nettoyer le texte : en-têtes, césures, paragraphes, notes, chapitres
+python -m audiobook clean livre.pdf
+python -m audiobook clean livre.pdf --footnotes inline --exclude-pages 1,2,4-6
+
+# Résultat : data/books/<book_id>/text/chapitre_01.txt   (un fichier par chapitre)
+#           data/books/<book_id>/text/chapitre_02.txt
+#           data/books/<book_id>/book.json               (structure + rapport de nettoyage)
+
 # Diagnostic des dépendances
 python -m audiobook doctor
 ```
+
+Le texte nettoyé est écrit pour être **relu avant la synthèse vocale** : c'est le point de
+contrôle qualité de la chaîne (phase 3 normalisera ensuite ce texte).
 
 ## Structure du projet
 
@@ -59,12 +70,40 @@ src/audiobook/
 ├── models.py          # dataclasses : Page, Block, Book, Chapter, Segment
 ├── errors.py          # exceptions « utilisateur » (mot de passe, PDF corrompu, outil absent)
 ├── logging_utils.py   # configuration du logging
-├── cli.py             # CLI (extract, doctor, ...)
-└── extract/
-    ├── detect.py      # PDF numérique ou scanné ?
-    ├── pdf_text.py    # extraction PyMuPDF (blocs + polices)
-    └── ocr.py         # appel OCRmyPDF
+├── cli.py             # CLI (extract, clean, doctor, ...)
+├── extract/
+│   ├── detect.py      # PDF numérique ou scanné ?
+│   ├── pdf_text.py    # extraction PyMuPDF (blocs + polices)
+│   └── ocr.py         # appel OCRmyPDF
+└── clean/
+    ├── common.py      # helpers partagés (géométrie, typographie, motifs de titres)
+    ├── headers.py     # en-têtes, pieds de page, numéros de page
+    ├── footnotes.py   # notes de bas de page (ignore / inline / fin_de_chapitre)
+    ├── hyphen.py      # recollage des césures
+    ├── paragraphs.py  # fusion des lignes en paragraphes
+    ├── chapters.py    # chapitres (signets, motifs, police) et sections exclues
+    ├── cleaner.py     # orchestration du pipeline de nettoyage
+    └── writer.py      # écriture des chapitres et de book.json
 ```
+
+## Nettoyage (phase 2)
+
+Ordre des opérations (documenté, car il change le résultat) :
+
+1. **notes de bas de page** — repérées avant les en-têtes, sinon une note répétée en bas de page
+   serait confondue avec un pied de page ;
+2. **en-têtes / pieds / numéros de page** — un bloc qui se répète à la même position verticale
+   sur au moins 40 % des pages (3 pages minimum) est un en-tête ; un nombre isolé en pied de
+   page est un numéro de page ;
+3. **césures** — `consi-` / `dération` → `considération`, sauf si le trait d'union est
+   « vrai » (`peut-être`, `grand-père`, `Marie-Curie`) ;
+4. **paragraphes** — un nouvel interligne, un retrait, un tiret cadratin de dialogue ou un
+   changement de page après une phrase terminée ouvrent un nouveau paragraphe ;
+5. **chapitres** — priorité : signets du PDF → motifs textuels (`Chapitre 3`, `PARTIE II`,
+   `Prologue`, `Épilogue`, chiffres romains) → grande police.
+
+Les sections administratives (table des matières, index, bibliographie, mentions légales,
+remerciements…) sont marquées `excluded` et ne seront pas narrées.
 
 ## Tests
 
@@ -78,7 +117,11 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
 
 * `numerique_simple.pdf` — numérique, mise en page simple
 * `numerique_en_tetes.pdf` — numérique, avec en-têtes, pieds de page, numéros et notes
+* `numerique_mise_en_page_2.pdf` — autre mise en page (retraits, signets, table des matières)
 * `scanne.pdf` — image sans couche de texte (OCR)
+
+> Les fixtures utilisent la police TrueType DejaVuSerif : les polices de base 14 de PyMuPDF
+> (`helv`) mutilent les tirets cadratins, les points de suspension et « œ ».
 
 ## Décisions de conception
 
@@ -89,6 +132,17 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
 * Le PDF source n'est jamais modifié : l'OCR travaille sur une copie dans `data/books/<id>/`.
 * Identifiant de livre : `slug(nom du fichier) + empreinte SHA1 du chemin`, stable et unique.
 * Dossier de données configurable via la variable d'environnement `AUDIOBOOK_DATA_DIR`.
+* `clean/common.py` : les helpers de géométrie et de typographie (motifs de titres, phrase
+  terminée, tiret de dialogue) sont factorisés pour éviter les imports croisés entre
+  `headers`, `footnotes`, `paragraphs` et `chapters`.
+* `clean/cleaner.py` : l'orchestration (ordre des étapes) est isolée et retourne un rapport
+  (`CleanReport`) chiffré, affiché par la CLI et archivé dans `book.json`.
+* `clean/writer.py` : l'écriture sur disque est séparée du nettoyage ; elle est idempotente
+  (les fichiers de chapitres obsolètes sont supprimés).
+* Interligne estimé par le **mode** des écarts observés (et non la médiane) : quelques écarts
+  atypiques (titre, saut de page) ne doivent pas fausser la détection des paragraphes.
+* Un titre de chapitre reconnu par un motif textuel (« Chapitre II ») est seul dans son
+  paragraphe, et le texte qui le suit ouvre un nouveau paragraphe.
 
 ## Performances mesurées
 
