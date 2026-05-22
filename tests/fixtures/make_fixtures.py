@@ -17,6 +17,37 @@ import pymupdf
 
 FIXTURES = Path(__file__).resolve().parent
 
+#: Polices TrueType utilisées pour les fixtures (les polices de base 14 de
+#: PyMuPDF ne gèrent pas les tirets cadratins, les points de suspension ni « œ »).
+FONT_CANDIDATES: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+    "/Library/Fonts/DejaVuSerif.ttf",
+    "/System/Library/Fonts/Supplemental/DejaVuSerif.ttf",
+    "C:/Windows/Fonts/DejaVuSerif.ttf",
+)
+
+FONT_NAME = "dejavu"
+
+
+def find_font() -> str | None:
+    """Retourne le chemin d'une police TrueType lisible, ou None."""
+    for candidate in FONT_CANDIDATES:
+        path = Path(candidate)
+        if path.exists():
+            return str(path)
+    return None
+
+
+def _register_font(page: pymupdf.Page) -> str:
+    """Enregistre la police TrueType sur la page (ou utilise helv)."""
+    font_file = find_font()
+    if font_file is None:
+        return "helv"
+    page.insert_font(fontname=FONT_NAME, fontfile=font_file)
+    return FONT_NAME
+
 PAGE_WIDTH = 595
 PAGE_HEIGHT = 842
 MARGIN_LEFT = 60
@@ -94,19 +125,20 @@ def _draw_lines(
 ) -> None:
     """Dessine une page : en-tête, corps, note de bas de page, pied de page."""
     page = document.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+    font = _register_font(page)
 
     if with_headers:
         page.insert_text(
             pymupdf.Point(MARGIN_LEFT, 50),
             "Le Jardin des Mots",
-            fontname="helv",
+            fontname=font,
             fontsize=9,
             color=(0.2, 0.2, 0.2),
         )
         page.insert_text(
             pymupdf.Point(MARGIN_RIGHT - 120, 50),
             "Recueil de poèmes et de prose",
-            fontname="helv",
+            fontname=font,
             fontsize=9,
             color=(0.2, 0.2, 0.2),
         )
@@ -117,7 +149,7 @@ def _draw_lines(
             page.insert_text(
                 pymupdf.Point(MARGIN_LEFT, y),
                 line,
-                fontname="helv",
+                fontname=font,
                 fontsize=size,
                 color=(0, 0, 0),
             )
@@ -133,14 +165,14 @@ def _draw_lines(
         page.insert_text(
             pymupdf.Point(MARGIN_LEFT, 755),
             "1 Le mot « dictionnare » figure dans les anciens dictionnaires.",
-            fontname="helv",
+            fontname=font,
             fontsize=8,
             color=(0.3, 0.3, 0.3),
         )
         page.insert_text(
             pymupdf.Point(MARGIN_LEFT, 768),
             "2 Voir la note 1, page précédente.",
-            fontname="helv",
+            fontname=font,
             fontsize=8,
             color=(0.3, 0.3, 0.3),
         )
@@ -148,7 +180,7 @@ def _draw_lines(
     page.insert_text(
         pymupdf.Point(PAGE_WIDTH / 2 - 5, 800),
         str(page_number),
-        fontname="helv",
+        fontname=font,
         fontsize=9,
         color=(0.2, 0.2, 0.2),
     )
@@ -157,9 +189,16 @@ def _draw_lines(
 def build_simple(path: Path) -> None:
     """(a) PDF numérique simple : couverture + 3 chapitres."""
     document = pymupdf.open()
-    _draw_lines(document, ["Le Jardin des Mots"], start_y=300, size=28)
-    _draw_lines(document, ["Recueil de poèmes et de prose"], start_y=340, size=14)
-    _draw_lines(document, ["Un livre de test"], start_y=400, size=11)
+    page = document.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+    font = _register_font(page)
+    page.insert_text(pymupdf.Point(MARGIN_LEFT, 300), "Le Jardin des Mots", fontname=font, fontsize=28)
+    page.insert_text(
+        pymupdf.Point(MARGIN_LEFT, 340),
+        "Recueil de poèmes et de prose",
+        fontname=font,
+        fontsize=14,
+    )
+    page.insert_text(pymupdf.Point(MARGIN_LEFT, 400), "Un livre de test", fontname=font, fontsize=11)
     _draw_lines(document, CHAPITRE_1_LINES)
     _draw_lines(document, CHAPITRE_2_LINES)
     _draw_lines(document, CHAPITRE_3_LINES)
@@ -175,7 +214,7 @@ def build_with_headers(path: Path) -> None:
     page_number = 3
     _draw_lines(
         document,
-        CHAPITRE_1_LINES,
+        CHAPITRE_1_LINES[:10],
         with_headers=True,
         with_footnote=True,
         page_number=page_number,
@@ -183,7 +222,7 @@ def build_with_headers(path: Path) -> None:
     page_number += 1
     _draw_lines(
         document,
-        CHAPITRE_1_LINES[:10],
+        CHAPITRE_1_LINES[10:],
         with_headers=True,
         with_footnote=True,
         page_number=page_number,
@@ -207,6 +246,51 @@ def build_with_headers(path: Path) -> None:
     document.close()
 
 
+def build_second_layout(path: Path) -> None:
+    """(d) Autre mise en page : paragraphes en retrait, titres en grand corps,
+    table des matières et signets du PDF."""
+    document = pymupdf.open()
+
+    # page de couverture
+    _draw_lines(document, ["Le Jardin des Mots"], start_y=300, size=28)
+    _draw_lines(document, ["Second layout"], start_y=340, size=14)
+
+    # table des matières (à exclure du livre audio)
+    _draw_lines(
+        document,
+        ["Table des matières", "", "Chapitre I ........ 4", "Chapitre II ....... 5"],
+        start_y=120,
+        size=11,
+    )
+
+    # chapitres : titres en grand corps, paragraphes indentés, sans ligne vide
+    for title, body in (
+        ("Chapitre I", CHAPITRE_1_LINES[2:8]),
+        ("Chapitre II", CHAPITRE_2_LINES[2:10]),
+    ):
+        page = document.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+        font = _register_font(page)
+        page.insert_text(pymupdf.Point(MARGIN_LEFT, 90), title, fontname=font, fontsize=16)
+        y = 130.0
+        for index, line in enumerate(body):
+            if not line:
+                y += LEADING
+                continue
+            left = MARGIN_LEFT + (15 if index == 0 else 0)
+            page.insert_text(pymupdf.Point(left, y), line, fontname=font, fontsize=BODY_SIZE)
+            y += LEADING
+
+    document.set_toc(
+        [
+            [1, "Table des matières", 3],
+            [1, "Chapitre I", 4],
+            [1, "Chapitre II", 5],
+        ]
+    )
+    document.save(path)
+    document.close()
+
+
 def build_scanned(source: Path, path: Path) -> None:
     """(c) Version scannée : pages rasterisées, sans couche de texte."""
     document = pymupdf.open(source)
@@ -223,14 +307,16 @@ def build_scanned(source: Path, path: Path) -> None:
 
 
 def main() -> None:
-    """Génère les trois fixtures."""
+    """Génère les fixtures."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     simple = FIXTURES / "numerique_simple.pdf"
     headers = FIXTURES / "numerique_en_tetes.pdf"
+    second = FIXTURES / "numerique_mise_en_page_2.pdf"
     scanned = FIXTURES / "scanne.pdf"
 
     build_simple(simple)
     build_with_headers(headers)
+    build_second_layout(second)
     build_scanned(simple, scanned)
     print(f"Fixtures générées dans {FIXTURES}")
 
