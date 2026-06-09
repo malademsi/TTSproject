@@ -32,7 +32,8 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
-ignore = ["E501", "B008"]
+# RUF001/RUF002 : les caractères typographiques français (–, ’, «) sont volontaires
+ignore = ["E501", "B008", "RUF001", "RUF002"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]
