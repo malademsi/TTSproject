@@ -70,3 +70,19 @@ def test_clean_command_excludes_pages(simple_pdf: Path) -> None:
 def test_clean_missing_pdf_returns_error(tmp_path: Path) -> None:
     exit_code = main(["clean", str(tmp_path / "absent.pdf")])
     assert exit_code == 2
+
+
+def test_normalize_command_writes_output(tmp_path: Path) -> None:
+    source = tmp_path / "texte.txt"
+    source.write_text("Louis XIV acheta 3,5 kg de pommes.", encoding="utf-8")
+    output = tmp_path / "texte.norm.txt"
+    exit_code = main(["normalize", str(source), "--output", str(output)])
+    assert exit_code == 0
+    assert output.read_text(encoding="utf-8") == (
+        "Louis quatorze acheta trois virgule cinq kilogrammes de pommes."
+    )
+
+
+def test_normalize_command_missing_file(tmp_path: Path) -> None:
+    exit_code = main(["normalize", str(tmp_path / "absent.txt")])
+    assert exit_code == 2
