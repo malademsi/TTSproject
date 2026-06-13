@@ -3,6 +3,7 @@
 Commandes :
     extract   extrait le texte d'un PDF (pages + blocs) au format JSON
     clean     nettoie le texte et l'enregistre (chapitres + book.json)
+    normalize normalise un texte français pour la synthèse vocale
     doctor    diagnostic des dépendances système
 """
 
@@ -156,6 +157,30 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_normalize(args: argparse.Namespace) -> int:
+    """Normalise un texte français pour la synthèse vocale."""
+    from audiobook.normalize import normalize
+
+    if args.text == "-":
+        raw = sys.stdin.read()
+    else:
+        path = Path(args.text).expanduser()
+        if not path.exists():
+            LOGGER.error("Fichier introuvable : %s", path)
+            return 2
+        raw = path.read_text(encoding="utf-8")
+
+    result = normalize(raw)
+    if args.output:
+        output = Path(args.output).expanduser()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(result, encoding="utf-8")
+        LOGGER.info("Texte normalisé -> %s", output)
+    else:
+        print(result)
+    return 0
+
+
 def _tool_status(name: str, command: list[str], hint: str = "") -> tuple[bool, str]:
     """Vérifie la présence d'un outil système et renvoie son détail."""
     if shutil.which(name) is None:
@@ -242,6 +267,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pages à exclure du texte, ex. « 1,2,4-6 »",
     )
     clean.set_defaults(func=_cmd_clean)
+
+    normalize_parser = subparsers.add_parser(
+        "normalize", help="Normaliser un texte français pour la TTS"
+    )
+    normalize_parser.add_argument(
+        "text", help="Fichier à normaliser (« - » pour l'entrée standard)"
+    )
+    normalize_parser.add_argument("--output", "-o", help="Fichier de sortie (défaut : stdout)")
+    normalize_parser.set_defaults(func=_cmd_normalize)
 
     doctor = subparsers.add_parser("doctor", help="Diagnostic des dépendances système")
     doctor.set_defaults(func=_cmd_doctor)
