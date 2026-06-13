@@ -3,7 +3,7 @@
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
 Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phases 1 et 2 terminées** (socle, extraction du texte, nettoyage et structure).
+> État d'avancement : **phases 1 à 3 terminées** (socle, extraction, nettoyage/structure, normalisation française).
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -12,7 +12,7 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 |---|---|---|
 | 1 | Socle du projet, extraction du texte (PyMuPDF), détection numérique/scanné, OCR (OCRmyPDF) | ✅ |
 | 2 | Nettoyage (en-têtes, césures, paragraphes, notes) et détection des chapitres | ✅ |
-| 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ⏳ |
+| 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ✅ |
 | 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ⏳ |
 | 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ⏳ |
 | 6 | Interface Gradio | ⏳ |
@@ -38,7 +38,7 @@ make install          # installe le paquet + les outils de développement
 make install-all      # + piper-tts (voix) + gradio (interface)
 ```
 
-## Utilisation (phases 1 et 2)
+## Utilisation (phases 1 à 3)
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
@@ -55,12 +55,16 @@ python -m audiobook clean livre.pdf --footnotes inline --exclude-pages 1,2,4-6
 #           data/books/<book_id>/text/chapitre_02.txt
 #           data/books/<book_id>/book.json               (structure + rapport de nettoyage)
 
+# Normaliser un texte pour la TTS (nombres, chiffres romains, abréviations, lexique)
+python -m audiobook normalize livre.txt
+cat livre.txt | python -m audiobook normalize - -o livre.norm.txt
+
 # Diagnostic des dépendances
 python -m audiobook doctor
 ```
 
 Le texte nettoyé est écrit pour être **relu avant la synthèse vocale** : c'est le point de
-contrôle qualité de la chaîne (phase 3 normalisera ensuite ce texte).
+contrôle qualité de la chaîne (phase 3 normalise ensuite ce texte).
 
 ## Structure du projet
 
@@ -75,6 +79,12 @@ src/audiobook/
 │   ├── detect.py      # PDF numérique ou scanné ?
 │   ├── pdf_text.py    # extraction PyMuPDF (blocs + polices)
 │   └── ocr.py         # appel OCRmyPDF
+├── normalize/
+│   ├── fr_roman.py    # chiffres romains (siècles, souverains)
+│   ├── fr_numbers.py  # nombres, ordinaux, décimaux, heures, pourcentages
+│   ├── fr_abbrev.py   # abréviations et unités
+│   ├── fr_punct.py    # typographie (guillemets, tirets, espaces insécables)
+│   └── lexicon.py     # lexique de prononciation (YAML)
 └── clean/
     ├── common.py      # helpers partagés (géométrie, typographie, motifs de titres)
     ├── headers.py     # en-têtes, pieds de page, numéros de page
@@ -104,6 +114,28 @@ Ordre des opérations (documenté, car il change le résultat) :
 
 Les sections administratives (table des matières, index, bibliographie, mentions légales,
 remerciements…) sont marquées `excluded` et ne seront pas narrées.
+
+## Normalisation (phase 3)
+
+Ordre d'application (documenté dans `normalize/normalize()`) :
+
+1. **chiffres romains** — seulement si le contexte l'impose : `XIVe siècle` → `quatorzième siècle`,
+   `Louis XIV` → `Louis quatorze`, `Napoléon Ier` → `Napoléon premier`, `Article IV` → `Article quatre`.
+   Un `I` ou un `C` isolé reste tel quel.
+2. **nombres** — cardinaux, ordinaux (`1er` → `premier`, `2e` → `deuxième`), décimaux
+   (`3,5` → `trois virgule cinq`), pourcentages (`50 %` → `cinquante pour cent`), heures
+   (`12 h 30` → `douze heures trente`), années (`1789` → `mille sept cent quatre-vingt-neuf`),
+   milliers (`10 000` → `dix mille`).
+3. **abréviations et unités** — `M.` → `Monsieur`, `Mme` → `Madame`, `etc.` → `et cetera`,
+   `p. 12` → `page douze`, `n° 5` → `numéro cinq`, `St` → `Saint`, `5 kg` → `cinq kilogrammes`.
+4. **typographie** — guillemets français et tirets cadratins neutralisés, espaces insécables
+   converties, points de suspension conservés.
+5. **lexique** — `data/lexicon.yaml`, appliqué en dernier, modifiable sans toucher au code :
+
+   ```yaml
+   Molière: Moliere
+   Shakespeare: Shakespear
+   ```
 
 ## Tests
 
@@ -143,6 +175,12 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
   atypiques (titre, saut de page) ne doivent pas fausser la détection des paragraphes.
 * Un titre de chapitre reconnu par un motif textuel (« Chapitre II ») est seul dans son
   paragraphe, et le texte qui le suit ouvre un nouveau paragraphe.
+* `normalize/fr_punct.py` : module ajouté pour la typographie (guillemets, tirets, espaces
+  insécables), qui n'était pas prévu explicitement par le plan.
+* Le lexique est mis en cache (chemin + date de modification) : la normalisation est appelée
+  sur chaque paragraphe, le YAML n'est pas relu à chaque fois.
+* Les nombres et les chiffres romains ne sont convertis qu'avec un contexte explicite, pour
+  ne pas déformer les mots (le mot « I » ou « C » reste intact).
 
 ## Performances mesurées
 
