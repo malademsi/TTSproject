@@ -3,7 +3,7 @@
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
 Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phases 1 à 3 terminées** (socle, extraction, nettoyage/structure, normalisation française).
+> État d'avancement : **phases 1 à 4 terminées** (socle, extraction, nettoyage/structure, normalisation française, moteur TTS Piper + segmentation).
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -13,7 +13,7 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 | 1 | Socle du projet, extraction du texte (PyMuPDF), détection numérique/scanné, OCR (OCRmyPDF) | ✅ |
 | 2 | Nettoyage (en-têtes, césures, paragraphes, notes) et détection des chapitres | ✅ |
 | 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ✅ |
-| 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ⏳ |
+| 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ✅ |
 | 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ⏳ |
 | 6 | Interface Gradio | ⏳ |
 | 7 | Performance, qualité, Dockerfile, documentation | ⏳ |
@@ -38,33 +38,47 @@ make install          # installe le paquet + les outils de développement
 make install-all      # + piper-tts (voix) + gradio (interface)
 ```
 
-## Utilisation (phases 1 à 3)
+### Voix française (Piper)
+
+```bash
+# Télécharger la voix par défaut (fr_FR-siwis-medium)
+python -m audiobook download-voice fr_FR-siwis-medium
+
+# Tester la synthèse vocale
+python -m audiobook tts-test "Bonjour, ceci est un test de synthèse vocale en français."
+# -> data/tts_test.wav
+```
+
+Le téléchargement se fait une seule fois et peut être lent sur un réseau limité (~200–400 ko/s).
+Les modèles sont mis en cache dans `data/voices/`.
+
+Voix alternatives proposées : `fr_FR-siwis-medium`, `fr_FR-tom-medium`, `fr_FR-upmc-medium`.
+
+## Utilisation (phases 1 à 4)
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
 python -m audiobook extract livre.pdf
 
-# Résultat : data/books/<book_id>/extracted.json
-#           { "pages": [ { "number": 1, "blocks": [ { "text", "bbox", "font_size", ... } ] } ] }
-
 # Nettoyer le texte : en-têtes, césures, paragraphes, notes, chapitres
 python -m audiobook clean livre.pdf
-python -m audiobook clean livre.pdf --footnotes inline --exclude-pages 1,2,4-6
 
-# Résultat : data/books/<book_id>/text/chapitre_01.txt   (un fichier par chapitre)
-#           data/books/<book_id>/text/chapitre_02.txt
-#           data/books/<book_id>/book.json               (structure + rapport de nettoyage)
+# Résultat : data/books/<book_id>/text/chapitre_01.txt
+#           data/books/<book_id>/book.json
 
 # Normaliser un texte pour la TTS (nombres, chiffres romains, abréviations, lexique)
 python -m audiobook normalize livre.txt
 cat livre.txt | python -m audiobook normalize - -o livre.norm.txt
 
+# Synthétiser un texte de test
+python -m audiobook tts-test "Texte normalisé à lire." --voice fr_FR-siwis-medium
+
 # Diagnostic des dépendances
 python -m audiobook doctor
 ```
 
-Le texte nettoyé est écrit pour être **relu avant la synthèse vocale** : c'est le point de
-contrôle qualité de la chaîne (phase 3 normalise ensuite ce texte).
+Le texte nettoyé est écrit pour être **relu avant la synthèse vocale** (point de contrôle qualité).
+Il sera ensuite normalisé (phase 3) puis découpé en segments et synthétisé par Piper (phase 4).
 
 ## Structure du projet
 
@@ -74,7 +88,7 @@ src/audiobook/
 ├── models.py          # dataclasses : Page, Block, Book, Chapter, Segment
 ├── errors.py          # exceptions « utilisateur » (mot de passe, PDF corrompu, outil absent)
 ├── logging_utils.py   # configuration du logging
-├── cli.py             # CLI (extract, clean, doctor, ...)
+├── cli.py             # CLI (extract, clean, normalize, tts-test, doctor, ...)
 ├── extract/
 │   ├── detect.py      # PDF numérique ou scanné ?
 │   ├── pdf_text.py    # extraction PyMuPDF (blocs + polices)
@@ -85,57 +99,47 @@ src/audiobook/
 │   ├── fr_abbrev.py   # abréviations et unités
 │   ├── fr_punct.py    # typographie (guillemets, tirets, espaces insécables)
 │   └── lexicon.py     # lexique de prononciation (YAML)
-└── clean/
-    ├── common.py      # helpers partagés (géométrie, typographie, motifs de titres)
-    ├── headers.py     # en-têtes, pieds de page, numéros de page
-    ├── footnotes.py   # notes de bas de page (ignore / inline / fin_de_chapitre)
-    ├── hyphen.py      # recollage des césures
-    ├── paragraphs.py  # fusion des lignes en paragraphes
-    ├── chapters.py    # chapitres (signets, motifs, police) et sections exclues
-    ├── cleaner.py     # orchestration du pipeline de nettoyage
-    └── writer.py      # écriture des chapitres et de book.json
+├── clean/
+│   ├── common.py      # helpers partagés (géométrie, typographie, motifs de titres)
+│   ├── headers.py     # en-têtes, pieds de page, numéros de page
+│   ├── footnotes.py   # notes de bas de page (ignore / inline / fin_de_chapitre)
+│   ├── hyphen.py      # recollage des césures
+│   ├── paragraphs.py  # fusion des lignes en paragraphes
+│   ├── chapters.py    # chapitres (signets, motifs, police) et sections exclues
+│   ├── cleaner.py     # orchestration du pipeline de nettoyage
+│   └── writer.py      # écriture des chapitres et de book.json
+└── tts/
+    ├── base.py        # interface TTSEngine (moteur interchangeable)
+    ├── piper_engine.py# moteur Piper (français local)
+    └── segmenter.py   # découpage en segments (1–quelques phrases)
 ```
 
 ## Nettoyage (phase 2)
 
-Ordre des opérations (documenté, car il change le résultat) :
+Ordre des opérations :
 
-1. **notes de bas de page** — repérées avant les en-têtes, sinon une note répétée en bas de page
-   serait confondue avec un pied de page ;
-2. **en-têtes / pieds / numéros de page** — un bloc qui se répète à la même position verticale
-   sur au moins 40 % des pages (3 pages minimum) est un en-tête ; un nombre isolé en pied de
-   page est un numéro de page ;
-3. **césures** — `consi-` / `dération` → `considération`, sauf si le trait d'union est
-   « vrai » (`peut-être`, `grand-père`, `Marie-Curie`) ;
-4. **paragraphes** — un nouvel interligne, un retrait, un tiret cadratin de dialogue ou un
-   changement de page après une phrase terminée ouvrent un nouveau paragraphe ;
-5. **chapitres** — priorité : signets du PDF → motifs textuels (`Chapitre 3`, `PARTIE II`,
-   `Prologue`, `Épilogue`, chiffres romains) → grande police.
-
-Les sections administratives (table des matières, index, bibliographie, mentions légales,
-remerciements…) sont marquées `excluded` et ne seront pas narrées.
+1. **notes de bas de page** — repérées avant les en-têtes ;
+2. **en-têtes / pieds / numéros de page** — blocs répétés (≥40 % des pages, ≥3 pages) ou numéro isolé en pied de page ;
+3. **césures** — `consi-` / `dération` → `considération`, sauf `peut-être`, `grand-père`, noms propres ;
+4. **paragraphes** — nouvel interligne, retrait, tiret cadratin de dialogue ou changement de page après une phrase terminée ;
+5. **chapitres** — priorité : signets du PDF → motifs textuels (`Chapitre 3`, `PARTIE II`, `Prologue`, `Épilogue`, chiffres romains) → grande police.
 
 ## Normalisation (phase 3)
 
-Ordre d'application (documenté dans `normalize/normalize()`) :
+Ordre d'application :
 
-1. **chiffres romains** — seulement si le contexte l'impose : `XIVe siècle` → `quatorzième siècle`,
-   `Louis XIV` → `Louis quatorze`, `Napoléon Ier` → `Napoléon premier`, `Article IV` → `Article quatre`.
-   Un `I` ou un `C` isolé reste tel quel.
-2. **nombres** — cardinaux, ordinaux (`1er` → `premier`, `2e` → `deuxième`), décimaux
-   (`3,5` → `trois virgule cinq`), pourcentages (`50 %` → `cinquante pour cent`), heures
-   (`12 h 30` → `douze heures trente`), années (`1789` → `mille sept cent quatre-vingt-neuf`),
-   milliers (`10 000` → `dix mille`).
-3. **abréviations et unités** — `M.` → `Monsieur`, `Mme` → `Madame`, `etc.` → `et cetera`,
-   `p. 12` → `page douze`, `n° 5` → `numéro cinq`, `St` → `Saint`, `5 kg` → `cinq kilogrammes`.
-4. **typographie** — guillemets français et tirets cadratins neutralisés, espaces insécables
-   converties, points de suspension conservés.
-5. **lexique** — `data/lexicon.yaml`, appliqué en dernier, modifiable sans toucher au code :
+1. **chiffres romains** — contextuels : `XIVe siècle` → `quatorzième siècle`, `Louis XIV` → `Louis quatorze`, `Napoléon Ier` → `Napoléon premier`, `Article IV` → `Article quatre`. Un `I` ou `C` isolé reste intact.
+2. **nombres** — cardinaux/ordinaux, décimaux (`3,5` → `trois virgule cinq`), pourcentages, heures, années, milliers.
+3. **abréviations/unités** — `M.` → `Monsieur`, `Mme` → `Madame`, `etc.` → `et cetera`, `p. 12` → `page douze`, `5 kg` → `cinq kilogrammes`.
+4. **typographie** — guillemets français et tirets cadratins neutralisés, espaces insécables converties.
+5. **lexique** — `data/lexicon.yaml`, modifiable sans toucher au code, appliqué en dernier.
 
-   ```yaml
-   Molière: Moliere
-   Shakespeare: Shakespear
-   ```
+## Synthèse vocale (phase 4)
+
+* **Interface interchangeable** : `tts/base.py` définit `TTSEngine` (`synthesize`, `list_voices`, `synthesize_with_retries`). Remplacer le moteur ne demande qu'un changement de configuration.
+* **Piper** : voix française locale (`fr_FR-siwis-medium` par défaut), téléchargée dans `data/voices/`, aucun appel réseau à l'exécution.
+* **Segmentation** : découpage en segments d'**une à quelques phrases**, 200–400 caractères maximum, **sans couper au milieu d'une phrase ni d'un dialogue**. Un segment qui échoue est réessayé 3 fois puis marqué `failed` sans interrompre le livre.
+* **Test rapide** : `python -m audiobook tts-test "Texte de test"` produit un WAV valide.
 
 ## Tests
 
@@ -152,36 +156,28 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
 * `numerique_mise_en_page_2.pdf` — autre mise en page (retraits, signets, table des matières)
 * `scanne.pdf` — image sans couche de texte (OCR)
 
-> Les fixtures utilisent la police TrueType DejaVuSerif : les polices de base 14 de PyMuPDF
-> (`helv`) mutilent les tirets cadratins, les points de suspension et « œ ».
-
 ## Décisions de conception
 
-* `errors.py` : toutes les erreurs « utilisateur » (PDF protégé, PDF corrompu, outil système
-  absent) dérivent de `AudiobookError` afin d'être affichées proprement par la CLI.
+* `errors.py` : toutes les erreurs « utilisateur » (PDF protégé, PDF corrompu, outil système absent) dérivent de `AudiobookError`.
 * `logging_utils.py` : configuration centralisée du `logging` (aucun `print` dans la logique).
-* Module `pymupdf` (et non l'alias `fitz`, déprécié) pour l'extraction.
-* Le PDF source n'est jamais modifié : l'OCR travaille sur une copie dans `data/books/<id>/`.
+* Module `pymupdf` (et non l'alias `fitz`, déprécié).
+* Le PDF source n'est jamais modifié ; l'OCR travaille sur une copie dans `data/books/<id>/`.
 * Identifiant de livre : `slug(nom du fichier) + empreinte SHA1 du chemin`, stable et unique.
-* Dossier de données configurable via la variable d'environnement `AUDIOBOOK_DATA_DIR`.
-* `clean/common.py` : les helpers de géométrie et de typographie (motifs de titres, phrase
-  terminée, tiret de dialogue) sont factorisés pour éviter les imports croisés entre
-  `headers`, `footnotes`, `paragraphs` et `chapters`.
-* `clean/cleaner.py` : l'orchestration (ordre des étapes) est isolée et retourne un rapport
-  (`CleanReport`) chiffré, affiché par la CLI et archivé dans `book.json`.
-* `clean/writer.py` : l'écriture sur disque est séparée du nettoyage ; elle est idempotente
-  (les fichiers de chapitres obsolètes sont supprimés).
-* Interligne estimé par le **mode** des écarts observés (et non la médiane) : quelques écarts
-  atypiques (titre, saut de page) ne doivent pas fausser la détection des paragraphes.
-* Un titre de chapitre reconnu par un motif textuel (« Chapitre II ») est seul dans son
-  paragraphe, et le texte qui le suit ouvre un nouveau paragraphe.
-* `normalize/fr_punct.py` : module ajouté pour la typographie (guillemets, tirets, espaces
-  insécables), qui n'était pas prévu explicitement par le plan.
-* Le lexique est mis en cache (chemin + date de modification) : la normalisation est appelée
-  sur chaque paragraphe, le YAML n'est pas relu à chaque fois.
-* Les nombres et les chiffres romains ne sont convertis qu'avec un contexte explicite, pour
-  ne pas déformer les mots (le mot « I » ou « C » reste intact).
+* Dossier de données configurable via `AUDIOBOOK_DATA_DIR`.
+* `clean/common.py` : helpers de géométrie/typographie factorisés pour éviter les imports croisés.
+* `clean/cleaner.py` : orchestration du pipeline + `CleanReport` archivé dans `book.json`.
+* `clean/writer.py` : écriture idempotente des chapitres (`data/books/<id>/text/chapitre_XX.txt` + `book.json`).
+* Interligne estimé par le **mode** des écarts observés (plus robuste que la médiane).
+* Un titre de chapitre par motif textuel (« Chapitre II ») est seul dans son paragraphe.
+* `normalize/fr_punct.py` : module ajouté pour la typographie.
+* Le lexique est mis en cache (chemin + date de modification).
+* Chiffres romains et nombres convertis uniquement avec un contexte explicite.
+* `tts/base.py` : interface abstraite pour un moteur interchangeable (Piper aujourd'hui, autre demain).
+* `tts/segmenter.py` : découpage en phrases (sans coupure au milieu), taille max ~350 caractères.
+* Un segment en échec est réessayé (jusqu'à 3 fois) sans interrompre le reste du livre.
+* Voix téléchargée une fois dans `data/voices/` ; aucun appel réseau à l'exécution du TTS.
 
 ## Performances mesurées
 
 * 320 pages extraites : **0,6 s**, **154 Mo** de mémoire maximale (Python + PyMuPDF inclus).
+* Synthèse test (fr_FR-siwis-medium) : ~3,6 s pour un court message en français.
