@@ -4,6 +4,7 @@ Commandes :
     extract   extrait le texte d'un PDF (pages + blocs) au format JSON
     clean     nettoie le texte et l'enregistre (chapitres + book.json)
     normalize normalise un texte français pour la synthèse vocale
+    tts-test  synthétise un texte de test (WAV)
     doctor    diagnostic des dépendances système
 """
 
@@ -181,6 +182,44 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tts_test(args: argparse.Namespace) -> int:
+    """Synthétise un texte de test et écrit un WAV."""
+    from audiobook.tts.piper_engine import PiperEngine
+
+    config = get_config()
+    engine = PiperEngine(voices_dir=config.voices_dir, default_voice=config.default_voice)
+    voice = args.voice or config.default_voice
+    if not engine.is_voice_available(voice):
+        LOGGER.error(
+            "Voix « %s » absente de %s. Téléchargement : python -m audiobook download-voice %s",
+            voice,
+            config.voices_dir,
+            voice,
+        )
+        return 2
+
+    output = Path(args.output).expanduser() if args.output else config.data_dir / "tts_test.wav"
+    engine.synthesize_to_file(args.text, output, voice)
+    LOGGER.info("Audio de test : %s", output)
+    print(f"{output}")
+    return 0
+
+
+def _cmd_download_voice(args: argparse.Namespace) -> int:
+    """Télécharge un modèle de voix Piper."""
+    from audiobook.tts.piper_engine import PiperEngine
+
+    config = get_config()
+    engine = PiperEngine(voices_dir=config.voices_dir)
+    try:
+        path = engine.download_voice(args.voice, force=args.force)
+    except Exception as error:
+        LOGGER.error("Téléchargement impossible : %s", error)
+        return 1
+    print(f"{args.voice} -> {path}")
+    return 0
+
+
 def _tool_status(name: str, command: list[str], hint: str = "") -> tuple[bool, str]:
     """Vérifie la présence d'un outil système et renvoie son détail."""
     if shutil.which(name) is None:
@@ -276,6 +315,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     normalize_parser.add_argument("--output", "-o", help="Fichier de sortie (défaut : stdout)")
     normalize_parser.set_defaults(func=_cmd_normalize)
+
+    tts_test = subparsers.add_parser("tts-test", help="Synthétiser un texte de test (WAV)")
+    tts_test.add_argument("text", help="Texte à synthétiser")
+    tts_test.add_argument("--voice", help="Voix Piper (défaut : fr_FR-siwis-medium)")
+    tts_test.add_argument("--output", "-o", help="Fichier WAV de sortie")
+    tts_test.set_defaults(func=_cmd_tts_test)
+
+    download_voice = subparsers.add_parser(
+        "download-voice", help="Télécharger une voix Piper dans data/voices"
+    )
+    download_voice.add_argument("voice", help="Nom de la voix, ex. fr_FR-siwis-medium")
+    download_voice.add_argument("--force", action="store_true", help="Retélécharger")
+    download_voice.set_defaults(func=_cmd_download_voice)
 
     doctor = subparsers.add_parser("doctor", help="Diagnostic des dépendances système")
     doctor.set_defaults(func=_cmd_doctor)

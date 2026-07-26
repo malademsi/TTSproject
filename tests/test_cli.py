@@ -86,3 +86,9 @@ def test_normalize_command_writes_output(tmp_path: Path) -> None:
 def test_normalize_command_missing_file(tmp_path: Path) -> None:
     exit_code = main(["normalize", str(tmp_path / "absent.txt")])
     assert exit_code == 2
+
+
+def test_tts_test_without_voice_returns_error(tmp_path: Path) -> None:
+    """Sans modèle de voix local, la commande le signale."""
+    exit_code = main(["tts-test", "Bonjour", "--output", str(tmp_path / "essai.wav")])
+    assert exit_code == 2
