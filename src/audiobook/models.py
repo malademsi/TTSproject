@@ -193,6 +193,8 @@ class Segment:
     text_hash: str = ""
     error: str = ""
     attempts: int = 0
+    starts_paragraph: bool = False
+    duration: float = 0.0
 
     def compute_hash(self, engine: str, voice: str) -> str:
         """Calcule le hash du couple (texte, moteur, voix)."""
@@ -210,6 +212,8 @@ class Segment:
             "text_hash": self.text_hash,
             "error": self.error,
             "attempts": self.attempts,
+            "starts_paragraph": self.starts_paragraph,
+            "duration": self.duration,
         }
 
     @classmethod
@@ -224,6 +228,8 @@ class Segment:
             text_hash=str(data.get("text_hash", "")),
             error=str(data.get("error", "")),
             attempts=int(data.get("attempts", 0)),
+            starts_paragraph=bool(data.get("starts_paragraph", False)),
+            duration=float(data.get("duration", 0.0)),
         )
 
 
