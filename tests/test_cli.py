@@ -88,6 +88,17 @@ def test_normalize_command_missing_file(tmp_path: Path) -> None:
     assert exit_code == 2
 
 
+def test_build_without_voice_returns_error(simple_pdf: Path) -> None:
+    """Sans voix Piper, le pipeline s'arrête proprement."""
+    exit_code = main(["build", str(simple_pdf)])
+    assert exit_code == 2
+
+
+def test_build_unknown_source_returns_error(tmp_path: Path) -> None:
+    exit_code = main(["build", "livre-inconnu"])
+    assert exit_code == 2
+
+
 def test_tts_test_without_voice_returns_error(tmp_path: Path) -> None:
     """Sans modèle de voix local, la commande le signale."""
     exit_code = main(["tts-test", "Bonjour", "--output", str(tmp_path / "essai.wav")])

@@ -5,6 +5,7 @@ Commandes :
     clean     nettoie le texte et l'enregistre (chapitres + book.json)
     normalize normalise un texte français pour la synthèse vocale
     tts-test  synthétise un texte de test (WAV)
+    build     produit le livre audio complet (M4B)
     doctor    diagnostic des dépendances système
 """
 
@@ -220,6 +221,61 @@ def _cmd_download_voice(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_build(args: argparse.Namespace) -> int:
+    """Produit le livre audio complet (extraction -> M4B)."""
+    from audiobook.pipeline import run
+
+    source = Path(args.source).expanduser()
+    pdf_path: Path | None = None
+    book_id: str | None = None
+    if source.exists():
+        pdf_path = source
+    else:
+        book_id = args.source
+
+    steps = args.steps.split(",") if args.steps else None
+
+    def progress(step: str, percent: float, message: str) -> None:
+        label = f"{percent:5.1f}% {step:<9}"
+        if sys.stdout.isatty():
+            sys.stdout.write(f"\r{label} {message[:70]:<70}")
+            if percent >= 100:
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+        elif message:
+            LOGGER.info("%s %s", label, message)
+
+    try:
+        result = run(
+            pdf_path,
+            book_id=book_id,
+            from_step=args.from_step,
+            steps=steps,
+            voice=args.voice,
+            progress=progress,
+            output_format=args.format,
+            cover=not args.no_cover,
+            footnote_mode=args.footnotes,
+            excluded_pages=_parse_pages(args.exclude_pages),
+        )
+    except AudiobookError as error:
+        LOGGER.error("%s", error)
+        return 2
+
+    for warning in result.warnings:
+        LOGGER.warning("%s", warning)
+    print(
+        f"{result.book_id} : {result.chapters} chapitre(s), "
+        f"{result.done}/{result.segments} segment(s), "
+        f"{result.duration / 60:.1f} min en {result.elapsed:.0f} s"
+    )
+    if result.failed:
+        print(f"{result.failed} segment(s) en échec : relancez avec --from-step tts.")
+    for output in result.outputs:
+        print(f"{output.kind.upper()} : {output.path}")
+    return 0 if not result.failed else 1
+
+
 def _tool_status(name: str, command: list[str], hint: str = "") -> tuple[bool, str]:
     """Vérifie la présence d'un outil système et renvoie son détail."""
     if shutil.which(name) is None:
@@ -328,6 +384,32 @@ def build_parser() -> argparse.ArgumentParser:
     download_voice.add_argument("voice", help="Nom de la voix, ex. fr_FR-siwis-medium")
     download_voice.add_argument("--force", action="store_true", help="Retélécharger")
     download_voice.set_defaults(func=_cmd_download_voice)
+
+    build = subparsers.add_parser("build", help="Produire le livre audio complet (M4B)")
+    build.add_argument("source", help="PDF source ou identifiant de livre")
+    build.add_argument("--voice", help="Voix Piper (défaut : fr_FR-siwis-medium)")
+    build.add_argument(
+        "--format",
+        choices=["m4b", "mp3", "both"],
+        default="m4b",
+        help="Format de sortie (défaut : m4b)",
+    )
+    build.add_argument(
+        "--from-step",
+        choices=["extract", "clean", "normalize", "tts", "assemble", "m4b"],
+        default="extract",
+        help="Reprendre à partir d'une étape (défaut : extract)",
+    )
+    build.add_argument("--steps", help="Étapes à exécuter, ex. « tts,assemble,m4b »")
+    build.add_argument("--no-cover", action="store_true", help="Ne pas extraire la couverture")
+    build.add_argument(
+        "--footnotes",
+        choices=["ignore", "inline", "end_of_chapter"],
+        default="ignore",
+        help="Traitement des notes de bas de page (défaut : ignore)",
+    )
+    build.add_argument("--exclude-pages", help="Pages à exclure, ex. « 1,2,4-6 »")
+    build.set_defaults(func=_cmd_build)
 
     doctor = subparsers.add_parser("doctor", help="Diagnostic des dépendances système")
     doctor.set_defaults(func=_cmd_doctor)
