@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from audiobook.logging_utils import get_logger
 from audiobook.models import Chapter
@@ -32,6 +33,14 @@ _SPACES = re.compile(r"[ \t\u00a0\u202f]+")
 
 #: Préfixe d'un tour de dialogue.
 _DIALOGUE_PREFIX = "—"
+
+
+@dataclass(frozen=True, slots=True)
+class TextSegment:
+    """Un segment de texte et son rattachement à un paragraphe."""
+
+    text: str
+    starts_paragraph: bool = True
 
 
 def split_sentences(text: str) -> list[str]:
@@ -87,13 +96,13 @@ def _is_dialogue(block: str) -> bool:
     return block.lstrip().startswith(_DIALOGUE_PREFIX)
 
 
-def segment_text(
+def segment_text_detailed(
     text: str,
     *,
     max_chars: int = MAX_SEGMENT_CHARS,
     min_chars: int = MIN_SEGMENT_CHARS,
-) -> list[str]:
-    """Découpe un texte (chapitre) en segments de synthèse.
+) -> list[TextSegment]:
+    """Découpe un texte (chapitre) en segments, en gardant les frontières de paragraphe.
 
     Les tours de dialogue ne sont pas coupés tant qu'ils tiennent dans la
     taille maximale.
@@ -102,40 +111,43 @@ def segment_text(
     if not blocks:
         return []
 
-    segments: list[str] = []
+    segments: list[TextSegment] = []
     current = ""
+    starts_paragraph = False
 
     def flush() -> None:
-        nonlocal current
+        nonlocal current, starts_paragraph
         if current:
-            segments.append(current)
+            segments.append(TextSegment(current, starts_paragraph))
             current = ""
+            starts_paragraph = False
+
+    def append(piece: str, new_paragraph: bool) -> None:
+        nonlocal current, starts_paragraph
+        if not piece:
+            return
+        if not current:
+            current = piece
+            starts_paragraph = new_paragraph
+        else:
+            current = f"{current} {piece}".strip()
 
     for block in blocks:
         dialogue = _is_dialogue(block)
-        if dialogue and len(block) > max_chars:
-            # un tour de dialogue trop long est coupé aux fins de phrase
-            pieces = _split_block(block, max_chars)
-            for index, piece in enumerate(pieces):
+        if len(block) > max_chars:
+            for index, piece in enumerate(_split_block(block, max_chars)):
                 if index > 0:
                     piece = piece.lstrip("—").strip()
                 if not piece:
                     continue
                 if current and len(current) + len(piece) + 1 > max_chars:
                     flush()
-                current = f"{current} {piece}".strip() if current else piece
-            continue
-
-        if len(block) > max_chars:
-            for piece in _split_block(block, max_chars):
-                if current and len(current) + len(piece) + 1 > max_chars:
-                    flush()
-                current = f"{current} {piece}".strip() if current else piece
+                append(piece, index == 0)
             continue
 
         if current and len(current) + len(block) + 1 > max_chars:
             flush()
-        current = f"{current} {block}".strip() if current else block
+        append(block, True)
 
         # on ne regroupe pas indéfiniment : un segment doit rester lisible
         if len(current) >= min_chars and (dialogue or current.endswith((".", "!", "?", "…"))):
@@ -145,6 +157,31 @@ def segment_text(
     return segments
 
 
+def segment_text(
+    text: str,
+    *,
+    max_chars: int = MAX_SEGMENT_CHARS,
+    min_chars: int = MIN_SEGMENT_CHARS,
+) -> list[str]:
+    """Découpe un texte (chapitre) en segments de synthèse."""
+    return [
+        segment.text
+        for segment in segment_text_detailed(text, max_chars=max_chars, min_chars=min_chars)
+    ]
+
+
+def segment_paragraphs_detailed(
+    paragraphs: Sequence[str],
+    *,
+    max_chars: int = MAX_SEGMENT_CHARS,
+    min_chars: int = MIN_SEGMENT_CHARS,
+) -> list[TextSegment]:
+    """Découpe une liste de paragraphes en segments."""
+    return segment_text_detailed(
+        "\n\n".join(paragraphs), max_chars=max_chars, min_chars=min_chars
+    )
+
+
 def segment_paragraphs(
     paragraphs: Sequence[str],
     *,
@@ -152,7 +189,12 @@ def segment_paragraphs(
     min_chars: int = MIN_SEGMENT_CHARS,
 ) -> list[str]:
     """Découpe une liste de paragraphes en segments."""
-    return segment_text("\n\n".join(paragraphs), max_chars=max_chars, min_chars=min_chars)
+    return [
+        segment.text
+        for segment in segment_paragraphs_detailed(
+            paragraphs, max_chars=max_chars, min_chars=min_chars
+        )
+    ]
 
 
 def segment_chapter(
@@ -163,3 +205,15 @@ def segment_chapter(
 ) -> list[str]:
     """Découpe un chapitre (`Chapter`) en segments."""
     return segment_paragraphs(chapter.paragraphs, max_chars=max_chars, min_chars=min_chars)
+
+
+def segment_chapter_detailed(
+    chapter: Chapter,
+    *,
+    max_chars: int = MAX_SEGMENT_CHARS,
+    min_chars: int = MIN_SEGMENT_CHARS,
+) -> list[TextSegment]:
+    """Découpe un chapitre (`Chapter`) en segments détaillés."""
+    return segment_paragraphs_detailed(
+        chapter.paragraphs, max_chars=max_chars, min_chars=min_chars
+    )
