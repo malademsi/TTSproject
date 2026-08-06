@@ -3,7 +3,7 @@
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
 Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phases 1 à 4 terminées** (socle, extraction, nettoyage/structure, normalisation française, moteur TTS Piper + segmentation).
+> État d'avancement : **phases 1 à 5 terminées** (socle, extraction, nettoyage/structure, normalisation française, TTS Piper, assemblage et M4B).
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -14,7 +14,7 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 | 2 | Nettoyage (en-têtes, césures, paragraphes, notes) et détection des chapitres | ✅ |
 | 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ✅ |
 | 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ✅ |
-| 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ⏳ |
+| 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ✅ |
 | 6 | Interface Gradio | ⏳ |
 | 7 | Performance, qualité, Dockerfile, documentation | ⏳ |
 
@@ -54,7 +54,7 @@ Les modèles sont mis en cache dans `data/voices/`.
 
 Voix alternatives proposées : `fr_FR-siwis-medium`, `fr_FR-tom-medium`, `fr_FR-upmc-medium`.
 
-## Utilisation (phases 1 à 4)
+## Utilisation (phases 1 à 5)
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
@@ -73,6 +73,17 @@ cat livre.txt | python -m audiobook normalize - -o livre.norm.txt
 # Synthétiser un texte de test
 python -m audiobook tts-test "Texte normalisé à lire." --voice fr_FR-siwis-medium
 
+# Produire le livre audio complet (extraction -> M4B)
+python -m audiobook build livre.pdf
+# -> data/books/<book_id>/output/<book_id>.m4b
+
+# Reprendre uniquement la synthèse (les segments déjà faits sont conservés)
+python -m audiobook build livre.pdf --from-step tts
+
+# Un MP3 par chapitre, ou les deux formats
+python -m audiobook build livre.pdf --format mp3
+python -m audiobook build livre.pdf --format both
+
 # Diagnostic des dépendances
 python -m audiobook doctor
 ```
@@ -86,6 +97,8 @@ Il sera ensuite normalisé (phase 3) puis découpé en segments et synthétisé 
 src/audiobook/
 ├── config.py          # chemins, voix par défaut, paramètres
 ├── models.py          # dataclasses : Page, Block, Book, Chapter, Segment
+├── db.py              # base SQLite (livres, chapitres, segments) pour la reprise
+├── pipeline.py        # enchaînement complet + progression + reprise
 ├── errors.py          # exceptions « utilisateur » (mot de passe, PDF corrompu, outil absent)
 ├── logging_utils.py   # configuration du logging
 ├── cli.py             # CLI (extract, clean, normalize, tts-test, doctor, ...)
@@ -141,6 +154,24 @@ Ordre d'application :
 * **Segmentation** : découpage en segments d'**une à quelques phrases**, 200–400 caractères maximum, **sans couper au milieu d'une phrase ni d'un dialogue**. Un segment qui échoue est réessayé 3 fois puis marqué `failed` sans interrompre le livre.
 * **Test rapide** : `python -m audiobook tts-test "Texte de test"` produit un WAV valide.
 
+## Production du livre audio (phase 5)
+
+`python -m audiobook build livre.pdf` enchaîne : extraction → nettoyage → normalisation
+→ synthèse → assemblage → M4B.
+
+* **Reprise** : l'état est stocké dans `data/audiobook.sqlite3` (livres, chapitres,
+  segments). Un segment dont le texte, le moteur et la voix n'ont pas changé et dont
+  l'audio existe n'est pas régénéré. `--from-step tts` reprend à la synthèse.
+* **Correction du texte** : le fichier `data/books/<id>/text/chapitre_XX.txt` est la
+  source de vérité. Corriger un paragraphe puis relancer ne régénère que les segments
+  concernés.
+* **Silences** : 1,5 s en début de chapitre, 700 ms entre paragraphes, 250 ms entre
+  phrases. Volume normalisé avec `loudnorm` (-18 LUFS).
+* **M4B** : AAC mono 64 kbit/s, chapitres cliquables, titre, auteur et couverture
+  (première page du PDF). `--format mp3` produit un MP3 par chapitre.
+* **Échecs** : un segment qui échoue après 3 tentatives est marqué `failed`, le livre
+  continue ; relancer `--from-step tts` ne reprend que les segments en échec.
+
 ## Tests
 
 ```bash
@@ -176,8 +207,14 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
 * `tts/segmenter.py` : découpage en phrases (sans coupure au milieu), taille max ~350 caractères.
 * Un segment en échec est réessayé (jusqu'à 3 fois) sans interrompre le reste du livre.
 * Voix téléchargée une fois dans `data/voices/` ; aucun appel réseau à l'exécution du TTS.
+* SQLite (`db.py`) : une seule base locale, sans serveur, suffisante pour la reprise.
+* Le hash d'un segment couvre texte + moteur + voix : changer de voix régénère tout.
+* Les silences sont générés en WAV par le code (pas d'appel ffmpeg pour les créer).
+* Le texte nettoyé (`chapitre_XX.txt`) reste la source de vérité ; le texte normalisé
+  est écrit à côté (`chapitre_XX.norm.txt`) pour la relecture.
 
 ## Performances mesurées
 
 * 320 pages extraites : **0,6 s**, **154 Mo** de mémoire maximale (Python + PyMuPDF inclus).
 * Synthèse test (fr_FR-siwis-medium) : ~3,6 s pour un court message en français.
+* Livre de test complet (11 segments, 3 chapitres) : ~18 s la première fois, ~6 s en reprise.
