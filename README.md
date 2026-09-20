@@ -3,7 +3,7 @@
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
 Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phases 1 à 5 terminées** (socle, extraction, nettoyage/structure, normalisation française, TTS Piper, assemblage et M4B).
+> État d'avancement : **phases 1 à 6 terminées** (socle, extraction, nettoyage/structure, normalisation française, TTS Piper, assemblage et M4B, interface Gradio).
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -15,7 +15,7 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 | 3 | Normalisation française (nombres, chiffres romains, abréviations, lexique) | ✅ |
 | 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ✅ |
 | 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ✅ |
-| 6 | Interface Gradio | ⏳ |
+| 6 | Interface Gradio | ✅ |
 | 7 | Performance, qualité, Dockerfile, documentation | ⏳ |
 
 ## Installation
@@ -54,7 +54,26 @@ Les modèles sont mis en cache dans `data/voices/`.
 
 Voix alternatives proposées : `fr_FR-siwis-medium`, `fr_FR-tom-medium`, `fr_FR-upmc-medium`.
 
-## Utilisation (phases 1 à 5)
+## Interface graphique (phase 6)
+
+```bash
+python -m audiobook ui
+# -> http://127.0.0.1:7860
+```
+
+Cinq onglets :
+
+* **Importer** : dépôt du PDF, détection numérique/scanné, extraction et nettoyage immédiats ;
+* **Relire** : texte nettoyé **modifiable** et texte normalisé côte à côte, exclusion d'un
+  chapitre, édition du lexique de prononciation ;
+* **Écouter** : choix de la voix et de la vitesse, aperçu du premier paragraphe ;
+* **Produire** : lancement en arrière-plan, progression, temps restant estimé, segments en
+  échec et bouton de reprise ;
+* **Bibliothèque** : livres traités et téléchargement du M4B.
+
+L'interface est **locale** : la télémétrie Gradio/Hugging Face est désactivée.
+
+## Utilisation (phases 1 à 6)
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
@@ -72,6 +91,9 @@ cat livre.txt | python -m audiobook normalize - -o livre.norm.txt
 
 # Synthétiser un texte de test
 python -m audiobook tts-test "Texte normalisé à lire." --voice fr_FR-siwis-medium
+
+# Interface graphique (import, relecture, écoute, production, bibliothèque)
+python -m audiobook ui
 
 # Produire le livre audio complet (extraction -> M4B)
 python -m audiobook build livre.pdf
@@ -212,6 +234,11 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
 * Les silences sont générés en WAV par le code (pas d'appel ffmpeg pour les créer).
 * Le texte nettoyé (`chapitre_XX.txt`) reste la source de vérité ; le texte normalisé
   est écrit à côté (`chapitre_XX.norm.txt`) pour la relecture.
+* L'interface ne contient aucune logique métier : `ui/service.py` est testable sans Gradio.
+* Les productions longues tournent dans un thread séparé (`ui/jobs.py`) et sont suivies par
+  un `gr.Timer` (progression, temps restant).
+* Gradio reste une dépendance optionnelle (`.[ui]`) ; le CLI fonctionne sans lui.
+* Télémétrie Gradio/Hugging Face désactivée par défaut (`GRADIO_ANALYTICS_ENABLED=False`).
 
 ## Performances mesurées
 
