@@ -6,6 +6,7 @@ Commandes :
     normalize normalise un texte français pour la synthèse vocale
     tts-test  synthétise un texte de test (WAV)
     build     produit le livre audio complet (M4B)
+    ui        lance l'interface Gradio
     doctor    diagnostic des dépendances système
 """
 
@@ -276,6 +277,24 @@ def _cmd_build(args: argparse.Namespace) -> int:
     return 0 if not result.failed else 1
 
 
+def _cmd_ui(args: argparse.Namespace) -> int:
+    """Lance l'interface Gradio."""
+    try:
+        from audiobook.ui.app import launch
+    except ImportError:
+        LOGGER.error(
+            "Gradio n'est pas installé. Installez l'extra : pip install -e '.[ui]'"
+        )
+        return 2
+    launch(
+        host=args.host,
+        port=args.port,
+        share=args.share,
+        open_browser=not args.no_browser,
+    )
+    return 0
+
+
 def _tool_status(name: str, command: list[str], hint: str = "") -> tuple[bool, str]:
     """Vérifie la présence d'un outil système et renvoie son détail."""
     if shutil.which(name) is None:
@@ -410,6 +429,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--exclude-pages", help="Pages à exclure, ex. « 1,2,4-6 »")
     build.set_defaults(func=_cmd_build)
+
+    ui = subparsers.add_parser("ui", help="Lancer l'interface Gradio")
+    ui.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute")
+    ui.add_argument("--port", type=int, default=7860, help="Port (défaut : 7860)")
+    ui.add_argument("--share", action="store_true", help="Partager via un lien public")
+    ui.add_argument("--no-browser", action="store_true", help="Ne pas ouvrir le navigateur")
+    ui.set_defaults(func=_cmd_ui)
 
     doctor = subparsers.add_parser("doctor", help="Diagnostic des dépendances système")
     doctor.set_defaults(func=_cmd_doctor)
