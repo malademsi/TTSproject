@@ -144,3 +144,18 @@ def test_pipeline_from_step_uses_database(simple_pdf: Path) -> None:
 
     with pytest.raises(AudiobookError):
         run(book_id="inconnu", from_step="tts")
+
+
+@needs_ffmpeg
+def test_pipeline_reports_normalized_numbers(simple_pdf: Path) -> None:
+    """Le rapport indique combien de nombres ont été convertis en lettres."""
+    result = run(simple_pdf, engine=FakeEngine(), cover=False)
+    assert result.numbers_normalized >= 3
+
+
+@needs_ffmpeg
+def test_pipeline_workers_with_other_engine_stays_sequential(simple_pdf: Path) -> None:
+    """Un moteur non-Piper n'est jamais envoyé au pool de processus."""
+    engine = FakeEngine()
+    result = run(simple_pdf, engine=engine, cover=False, workers=4)
+    assert result.done == result.segments == len(engine.calls)

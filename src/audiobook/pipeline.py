@@ -23,11 +23,11 @@ from audiobook.audio.m4b import AudioOutput, build_m4b, build_mp3_chapters, extr
 from audiobook.clean.writer import chapter_file_name, save_clean_result
 from audiobook.config import Config, book_id_for, get_config
 from audiobook.db import Database, open_database
-from audiobook.errors import AudiobookError
+from audiobook.errors import AudiobookError, MissingToolError
 from audiobook.extract.loader import ExtractedBook, extract_book
 from audiobook.logging_utils import get_logger
 from audiobook.models import STATUS_DONE, STATUS_FAILED, Book, Chapter, Segment
-from audiobook.normalize import normalize
+from audiobook.normalize import count_number_tokens, normalize
 from audiobook.tts.base import TTSEngine
 from audiobook.tts.piper_engine import PiperEngine
 from audiobook.tts.segmenter import segment_chapter_detailed
@@ -61,6 +61,7 @@ class PipelineResult:
     failed: int = 0
     outputs: list[AudioOutput] = field(default_factory=list)
     assembled: AssembledBook | None = None
+    numbers_normalized: int = 0
     elapsed: float = 0.0
     warnings: list[str] = field(default_factory=list)
 
@@ -119,6 +120,7 @@ def run(
     footnote_mode: str = "ignore",
     excluded_pages: set[int] | None = None,
     engine: TTSEngine | None = None,
+    workers: int | None = None,
 ) -> PipelineResult:
     """Exécute le pipeline pour un PDF (ou un livre déjà connu).
 
@@ -148,6 +150,18 @@ def run(
     tts_engine: TTSEngine = engine or PiperEngine(
         voices_dir=settings.voices_dir, default_voice=voice or settings.default_voice
     )
+
+    if any(step in selected for step in ("assemble", "m4b")):
+        from audiobook.audio.assemble import ensure_ffmpeg
+
+        ensure_ffmpeg()
+    if "tts" in selected and engine is None:
+        from audiobook.tts.piper_engine import piper_available
+
+        if not piper_available():
+            raise MissingToolError(
+                "piper-tts", "Installation : pip install -e '.[tts]'"
+            )
 
     database = open_database(settings.db_path)
     try:
@@ -206,7 +220,8 @@ def run(
         active_voice = voice or settings.default_voice
         if "normalize" in selected:
             reporter.step("normalize", 0.0, "Normalisation française")
-            chapters = _normalize_chapters(settings, book_id, chapters or [])
+            chapters, converted = _normalize_chapters(settings, book_id, chapters or [])
+            result.numbers_normalized += converted
             prepared = _prepare_segments(
                 settings,
                 book_id,
@@ -238,6 +253,7 @@ def run(
                 engine=tts_engine,
                 reporter=reporter,
                 result=result,
+                workers=workers if workers is not None else settings.tts_workers,
             )
 
         assembled: AssembledBook | None = None
@@ -343,16 +359,27 @@ def _load_chapters(config: Config, book_id: str, database: Database) -> list[Cha
     return chapters
 
 
-def _normalize_chapters(config: Config, book_id: str, chapters: Sequence[Chapter]) -> list[Chapter]:
-    """Normalise chaque paragraphe et écrit le texte normalisé pour relecture."""
+def _normalize_chapters(
+    config: Config, book_id: str, chapters: Sequence[Chapter]
+) -> tuple[list[Chapter], int]:
+    """Normalise chaque paragraphe et écrit le texte normalisé pour relecture.
+
+    Renvoie aussi le nombre de groupes de chiffres convertis en toutes lettres.
+    """
     text_dir = config.book_text_dir(book_id)
     text_dir.mkdir(parents=True, exist_ok=True)
     normalized: list[Chapter] = []
+    converted = 0
     for chapter in chapters:
         if chapter.excluded:
             normalized.append(chapter)
             continue
         paragraphs = [normalize(paragraph) for paragraph in chapter.paragraphs]
+        converted += max(
+            0,
+            count_number_tokens(chapter.text)
+            - count_number_tokens("\n\n".join(paragraphs)),
+        )
         chapter = Chapter(
             number=chapter.number,
             title=chapter.title,
@@ -366,7 +393,7 @@ def _normalize_chapters(config: Config, book_id: str, chapters: Sequence[Chapter
         target = text_dir / f"chapitre_{chapter.number:02d}.norm.txt"
         target.write_text(chapter.text, encoding="utf-8")
         normalized.append(chapter)
-    return normalized
+    return normalized, converted
 
 
 def _segment_audio_path(config: Config, book_id: str, chapter: int, index: int) -> Path:
@@ -440,6 +467,7 @@ def _synthesize(
     engine: TTSEngine,
     reporter: _Reporter,
     result: PipelineResult,
+    workers: int = 1,
 ) -> None:
     """Synthétise les segments non encore produits."""
     if isinstance(engine, PiperEngine) and not engine.is_voice_available(voice):
@@ -463,6 +491,19 @@ def _synthesize(
         total,
         len(prepared) - total,
     )
+    if total >= 8 and workers > 1 and isinstance(engine, PiperEngine):
+        LOGGER.info("Synthèse parallèle : %d processus", workers)
+        _synthesize_parallel(
+            config,
+            book_id,
+            todo,
+            database,
+            voice=voice,
+            engine=engine,
+            reporter=reporter,
+            workers=workers,
+        )
+        return
     for position, segment in enumerate(todo):
         target = _segment_audio_path(config, book_id, segment.chapter_number, segment.index)
         try:
@@ -498,6 +539,80 @@ def _synthesize(
         )
     if not todo:
         reporter.step("tts", 1.0, "Segments déjà synthétisés")
+
+
+def _synthesize_parallel(
+    config: Config,
+    book_id: str,
+    todo: Sequence[Segment],
+    database: Database,
+    *,
+    voice: str,
+    engine: PiperEngine,
+    reporter: _Reporter,
+    workers: int,
+) -> None:
+    """Synthétise les segments dans un pool de processus."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    from audiobook.tts.parallel import init_worker, synthesize_task
+
+    tasks = [
+        (
+            segment.text,
+            voice,
+            str(_segment_audio_path(config, book_id, segment.chapter_number, segment.index)),
+        )
+        for segment in todo
+    ]
+    context = multiprocessing.get_context("spawn")
+    total = len(todo)
+    with ProcessPoolExecutor(
+        max_workers=max(2, workers),
+        mp_context=context,
+        initializer=init_worker,
+        initargs=(str(config.voices_dir), voice, engine.length_scale),
+    ) as pool:
+        futures = {
+            pool.submit(synthesize_task, task): segment
+            for task, segment in zip(tasks, todo, strict=True)
+        }
+        for position, future in enumerate(as_completed(futures)):
+            segment = futures[future]
+            try:
+                output_path, error = future.result(timeout=600)
+            except Exception as exc:
+                output_path = tasks[position][2]
+                error = str(exc)
+            if error:
+                LOGGER.warning(
+                    "Segment %d.%d en échec : %s",
+                    segment.chapter_number,
+                    segment.index,
+                    error,
+                )
+                database.mark_segment_failed(
+                    book_id, segment.chapter_number, segment.index, error
+                )
+            else:
+                path = Path(output_path)
+                try:
+                    duration = wav_duration(path)
+                except Exception:
+                    duration = 0.0
+                database.mark_segment_done(
+                    book_id,
+                    segment.chapter_number,
+                    segment.index,
+                    str(path),
+                    duration=duration,
+                )
+            reporter.step(
+                "tts",
+                (position + 1) / max(1, total),
+                f"Segment {position + 1}/{total}",
+            )
 
 
 def _assemble(
