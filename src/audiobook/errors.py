@@ -34,3 +34,7 @@ class MissingToolError(AudiobookError):
 
 class EngineError(AudiobookError):
     """Erreur du moteur TTS."""
+
+
+class OcrError(AudiobookError):
+    """Erreur pendant l'OCR (outil, langue manquante, échec)."""

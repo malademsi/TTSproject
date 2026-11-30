@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from audiobook.config import OCR_LANGUAGE
-from audiobook.errors import MissingToolError
+from audiobook.errors import MissingToolError, OcrError
 from audiobook.logging_utils import get_logger
 
 LOGGER = get_logger(__name__)
@@ -79,13 +79,15 @@ def run_ocr(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"OCR interrompu après {timeout}s") from exc
+        raise OcrError(f"OCR interrompu après {timeout}s") from exc
 
     if result.returncode != 0:
         details = (result.stderr or result.stdout or "").strip()
-        raise RuntimeError(f"Échec de l'OCR (code {result.returncode}) : {details}")
+        raise OcrError(
+            f"Échec de l'OCR (code {result.returncode}) : {details}\n{_INSTALL_HINT}"
+        )
     if not output_pdf.exists():
-        raise RuntimeError("OCR terminé mais fichier de sortie absent")
+        raise OcrError("OCR terminé mais fichier de sortie absent")
     return output_pdf
 
 
