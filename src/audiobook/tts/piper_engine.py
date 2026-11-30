@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from audiobook.config import ALTERNATIVE_VOICES, DEFAULT_VOICE, get_config
-from audiobook.errors import AudiobookError
+from audiobook.errors import AudiobookError, MissingToolError
 from audiobook.logging_utils import get_logger
 from audiobook.tts.base import TTSEngine
 
@@ -23,6 +23,15 @@ VOICE_SUFFIX = ".onnx"
 
 #: Séparateur de phrases (pour insérer les pauses entre les phrases).
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
+
+
+def piper_available() -> bool:
+    """Le paquet `piper-tts` est-il installé ?"""
+    try:
+        import piper  # noqa: F401 - test d'import
+    except ImportError:
+        return False
+    return True
 
 
 class VoiceNotFoundError(AudiobookError):
@@ -96,13 +105,22 @@ class PiperEngine(TTSEngine):
         piper_download(voice, self.voices_dir, force_redownload=force)
         return self.voice_path(voice)
 
+    def warm_up(self, voice: str | None = None) -> None:
+        """Charge le modèle en mémoire (utile dans un processus travailleur)."""
+        self._load_voice(voice)
+
     def _load_voice(self, voice: str | None = None) -> Any:
         """Charge (et met en cache) le modèle Piper."""
         name = voice or self.default_voice
         cached = self._voices.get(name)
         if cached is not None:
             return cached
-        from piper import PiperVoice
+        try:
+            from piper import PiperVoice
+        except ImportError as exc:
+            raise MissingToolError(
+                "piper-tts", "Installation : pip install -e '.[tts]'"
+            ) from exc
 
         model_path = self.voice_path(name)
         config_path = model_path.with_suffix(model_path.suffix + ".json")

@@ -45,6 +45,7 @@ class Config:
     db_path: Path
     default_voice: str
     ocr_language: str
+    tts_workers: int = 1
 
     def book_dir(self, book_id: str) -> Path:
         """Dossier de travail d'un livre."""
@@ -87,6 +88,9 @@ def get_config() -> Config:
         db_path=data_dir / "audiobook.sqlite3",
         default_voice=DEFAULT_VOICE,
         ocr_language=OCR_LANGUAGE,
+        tts_workers=int(
+            os.environ.get("AUDIOBOOK_TTS_WORKERS", min(2, os.cpu_count() or 1))
+        ),
     )
 
 
