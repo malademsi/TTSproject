@@ -73,6 +73,10 @@ def test_report_counts(headers_pdf: Path) -> None:
     assert report.footnotes_removed > 0
     assert report.hyphens_joined == 1
     assert report.chapter_count == len(result.chapters)
+    assert report.input_characters > 0
+    assert report.output_characters > 0
+    assert report.characters_removed > 0
+    assert report.empty_pages == 0
 
 
 def test_excluded_pages_are_honoured(headers_pdf: Path) -> None:

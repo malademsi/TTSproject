@@ -35,6 +35,9 @@ class CleanReport:
     footnotes_removed: int = 0
     hyphens_joined: int = 0
     characters_removed: int = 0
+    input_characters: int = 0
+    output_characters: int = 0
+    empty_pages: int = 0
     paragraph_count: int = 0
     chapter_count: int = 0
     front_matter_pages: list[int] = field(default_factory=list)
@@ -49,6 +52,9 @@ class CleanReport:
             "footnotes_removed": self.footnotes_removed,
             "hyphens_joined": self.hyphens_joined,
             "characters_removed": self.characters_removed,
+            "input_characters": self.input_characters,
+            "output_characters": self.output_characters,
+            "empty_pages": self.empty_pages,
             "paragraph_count": self.paragraph_count,
             "chapter_count": self.chapter_count,
             "front_matter_pages": list(self.front_matter_pages),
@@ -73,6 +79,8 @@ def clean_document(
 ) -> CleanResult:
     """Nettoie les pages extraites et les découpe en chapitres."""
     report = CleanReport()
+    report.input_characters = sum(page.char_count for page in pages)
+    report.empty_pages = sum(1 for page in pages if not page.text.strip())
 
     body_size = body_font_size(pages)
 
@@ -112,10 +120,25 @@ def clean_document(
         chapters = _append_footnotes_to_chapters(chapters, footnotes)
 
     report.chapter_count = len(chapters)
+    report.output_characters = sum(chapter.char_count for chapter in chapters)
     report.excluded_chapters = [chapter.number for chapter in chapters if chapter.excluded]
+    if report.empty_pages:
+        report.warnings.append(f"{report.empty_pages} page(s) sans texte détectée(s)")
     for chapter in chapters:
+        if chapter.excluded:
+            continue
         if not chapter.paragraphs:
             report.warnings.append(f"Chapitre {chapter.number} vide ({chapter.title!r})")
+        elif chapter.char_count < 300:
+            report.warnings.append(
+                f"Chapitre {chapter.number} très court ({chapter.char_count} caractères) : "
+                "vérifiez la détection des titres"
+            )
+        elif chapter.char_count > 150_000:
+            report.warnings.append(
+                f"Chapitre {chapter.number} très long ({chapter.char_count} caractères) : "
+                "un titre a peut-être été manqué"
+            )
 
     LOGGER.info(
         "Nettoyage : %d chapitre(s), %d paragraphe(s), %d en-tête(s), %d numéro(s) de page, "
