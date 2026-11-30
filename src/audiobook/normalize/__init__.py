@@ -7,11 +7,21 @@ interférences entre les règles.
 
 from __future__ import annotations
 
+import re
+
 from audiobook.normalize.fr_abbrev import expand_abbreviations
 from audiobook.normalize.fr_numbers import normalize_numbers
 from audiobook.normalize.fr_punct import normalize_punctuation
 from audiobook.normalize.fr_roman import normalize_romans
 from audiobook.normalize.lexicon import apply_lexicon, load_lexicon
+
+#: Groupe de chiffres (pour compter les nombres convertis en toutes lettres).
+_DIGITS = re.compile(r"\d+")
+
+
+def count_number_tokens(text: str) -> int:
+    """Compte les groupes de chiffres d'un texte."""
+    return len(_DIGITS.findall(text))
 
 
 def normalize(
@@ -40,6 +50,7 @@ def normalize(
 
 __all__ = [
     "apply_lexicon",
+    "count_number_tokens",
     "expand_abbreviations",
     "load_lexicon",
     "normalize",
