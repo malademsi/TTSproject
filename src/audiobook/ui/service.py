@@ -127,12 +127,12 @@ def save_chapter_text(
     raw_path.parent.mkdir(parents=True, exist_ok=True)
     raw_path.write_text(text, encoding="utf-8")
 
-    normalized = normalize(text)
+    paragraphs = [block.strip() for block in text.split("\n\n") if block.strip()]
+    normalized = "\n\n".join(normalize(paragraph) for paragraph in paragraphs)
     _chapter_path(settings, book_id, number, normalized=True).write_text(
         normalized, encoding="utf-8"
     )
 
-    paragraphs = [block.strip() for block in text.split("\n\n") if block.strip()]
     with open_database(settings.db_path) as database:
         chapters = {chapter.number: chapter for chapter in database.get_chapters(book_id)}
         chapter = chapters.get(number) or Chapter(number=number)

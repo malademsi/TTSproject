@@ -58,6 +58,18 @@ def test_chapter_texts_and_save(simple_pdf: Path) -> None:
     assert "verger" in stored
 
 
+def test_saved_text_keeps_paragraphs_and_strips_dialogue_dash(simple_pdf: Path) -> None:
+    """La normalisation à l'enregistrement respecte les paragraphes."""
+    book_id = _import(simple_pdf)
+    text = "Premier paragraphe.\n\n— Tu les as encore ramassés ?\n\nTroisième paragraphe."
+    normalized = service.save_chapter_text(book_id, 1, text)
+    assert normalized.count("\n\n") == 2
+    assert "— Tu" not in normalized
+    assert "Tu les as encore ramassés ?" in normalized
+    _, stored = service.chapter_texts(book_id, 1)
+    assert stored.count("\n\n") == 2
+
+
 def test_exclude_chapter(simple_pdf: Path) -> None:
     """Exclure un chapitre le marque et supprime ses segments."""
     book_id = _import(simple_pdf)
