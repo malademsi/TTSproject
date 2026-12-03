@@ -71,6 +71,11 @@ def _require_ffmpeg() -> str:
     return executable
 
 
+def ensure_ffmpeg() -> None:
+    """Vérifie ffmpeg avant de lancer un long traitement."""
+    _require_ffmpeg()
+
+
 def _run(command: Sequence[str], description: str) -> None:
     """Exécute une commande ffmpeg et lève une erreur lisible en cas d'échec."""
     LOGGER.debug("ffmpeg : %s", " ".join(command))
