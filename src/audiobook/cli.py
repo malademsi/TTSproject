@@ -153,6 +153,11 @@ def _cmd_clean(args: argparse.Namespace) -> int:
         f"{report.footnotes_removed} note(s), "
         f"{report.hyphens_joined} césure(s) recollée(s) -> {book_path}"
     )
+    print(
+        f"Texte : {report.input_characters} -> {report.output_characters} caractères "
+        f"({report.characters_removed} retirés avec les en-têtes/pieds/notes), "
+        f"{report.empty_pages} page(s) sans texte"
+    )
     if detection.is_scanned:
         print("PDF détecté comme scanné : le texte provient de l'OCR.")
     for warning in report.warnings:
@@ -258,6 +263,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
             cover=not args.no_cover,
             footnote_mode=args.footnotes,
             excluded_pages=_parse_pages(args.exclude_pages),
+            workers=args.workers,
         )
     except AudiobookError as error:
         LOGGER.error("%s", error)
@@ -270,6 +276,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
         f"{result.done}/{result.segments} segment(s), "
         f"{result.duration / 60:.1f} min en {result.elapsed:.0f} s"
     )
+    if result.numbers_normalized:
+        print(f"{result.numbers_normalized} nombre(s) converti(s) en lettres")
     if result.failed:
         print(f"{result.failed} segment(s) en échec : relancez avec --from-step tts.")
     for output in result.outputs:
@@ -293,6 +301,13 @@ def _cmd_ui(args: argparse.Namespace) -> int:
         open_browser=not args.no_browser,
     )
     return 0
+
+
+def _module_available(name: str) -> bool:
+    """Le module Python est-il importable ?"""
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None
 
 
 def _tool_status(name: str, command: list[str], hint: str = "") -> tuple[bool, str]:
@@ -340,6 +355,17 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             f"langue '{config.ocr_language}' {'disponible' if has_fr else 'absente'}"
         )
         ok = ok and has_fr
+
+    from audiobook.tts.piper_engine import piper_available
+
+    for module, install in (
+        ("piper-tts", "pip install -e '.[tts]'"),
+        ("gradio", "pip install -e '.[ui]'"),
+    ):
+        available = piper_available() if module == "piper-tts" else _module_available("gradio")
+        installer = "OK  " if available else "INFO"
+        detail = "installé" if available else f"absent ({install})"
+        lines.append(f"{installer} {module:<17} : {detail}")
 
     voices = sorted(config.voices_dir.glob("*.onnx")) if config.voices_dir.exists() else []
     lines.append(f"{'OK  ' if voices else 'INFO'} voix Piper        : {len(voices)} modèle(s) localisés")
@@ -421,6 +447,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--steps", help="Étapes à exécuter, ex. « tts,assemble,m4b »")
     build.add_argument("--no-cover", action="store_true", help="Ne pas extraire la couverture")
+    build.add_argument(
+        "--workers",
+        type=int,
+        help="Processus de synthèse en parallèle (défaut : min(2, cœurs disponibles))",
+    )
     build.add_argument(
         "--footnotes",
         choices=["ignore", "inline", "end_of_chapter"],
