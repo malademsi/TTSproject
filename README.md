@@ -3,7 +3,9 @@
 Application **locale** qui transforme un PDF de livre français en **livre audio M4B avec chapitres**.
 Tout est traitement local : aucune donnée ne quitte la machine, aucun coût récurrent.
 
-> État d'avancement : **phases 1 à 6 terminées** (socle, extraction, nettoyage/structure, normalisation française, TTS Piper, assemblage et M4B, interface Gradio).
+> État d'avancement : **phases 1 à 7 terminées** (socle, extraction, nettoyage/structure,
+> normalisation française, TTS Piper, assemblage et M4B, interface Gradio, qualité et
+> performances). La phase 8 (finitions et livraison) reste à faire.
 > Voir `PLAN.md` pour le détail des phases.
 
 ## Fonctionnalités (par phase)
@@ -16,7 +18,8 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 | 4 | Moteur TTS Piper (interface interchangeable) + segmentation | ✅ |
 | 5 | Assemblage, M4B avec chapitres, reprise incrémentale, pipeline complet | ✅ |
 | 6 | Interface Gradio | ✅ |
-| 7 | Performance, qualité, Dockerfile, documentation | ⏳ |
+| 7 | Rapport qualité, TTS parallèle, Dockerfile, documentation | ✅ |
+| 8 | Finitions et livraison | ⏳ |
 
 ## Installation
 
@@ -28,15 +31,25 @@ Tout est traitement local : aucune donnée ne quitte la machine, aucun coût ré
 | `tesseract` + `fra` | OCR des PDF scannés | `sudo apt install tesseract-ocr tesseract-ocr-fra` |
 | `ocrmypdf` | couche de texte des PDF scannés | `sudo apt install ocrmypdf` / `pip install ocrmypdf` |
 
-Vérification : `python -m audiobook doctor` affiche ce qui manque.
+Windows : `winget install ffmpeg Gyan.FFmpeg`, `winget install UB-Mannheim.TesseractOCR`
+(télécharger aussi le modèle `fra`), puis `pip install ocrmypdf`.
+
+Vérification : `python -m audiobook doctor` affiche ce qui manque (outils système, paquets
+Python, voix Piper, langue française de Tesseract).
 
 ### Projet
 
 ```bash
 python3 -m venv .venv
+source .venv/bin/activate          # Windows : .venv\Scripts\activate
 make install          # installe le paquet + les outils de développement
 make install-all      # + piper-tts (voix) + gradio (interface)
+# sans make :
+pip install -e ".[tts,ui,dev]"
 ```
+
+`make` n'est pas indispensable : les commandes équivalentes sont `pip install -e ".[tts,ui,dev]"`,
+`pytest -q`, `ruff check src tests` et `mypy`.
 
 ### Voix française (Piper)
 
@@ -73,7 +86,7 @@ Cinq onglets :
 
 L'interface est **locale** : la télémétrie Gradio/Hugging Face est désactivée.
 
-## Utilisation (phases 1 à 6)
+## Utilisation
 
 ```bash
 # Extraire le texte d'un PDF (détection numérique/scanné + OCR si besoin)
@@ -106,6 +119,12 @@ python -m audiobook build livre.pdf --from-step tts
 python -m audiobook build livre.pdf --format mp3
 python -m audiobook build livre.pdf --format both
 
+# Pages à ignorer (couverture, pages de garde, publicités) et notes de bas de page
+python -m audiobook build livre.pdf --exclude-pages 1,2 --footnotes inline
+
+# Sans couverture, avec 4 processus de synthèse
+python -m audiobook build livre.pdf --no-cover --workers 4
+
 # Diagnostic des dépendances
 python -m audiobook doctor
 ```
@@ -126,6 +145,7 @@ src/audiobook/
 ├── cli.py             # CLI (extract, clean, normalize, tts-test, doctor, ...)
 ├── extract/
 │   ├── detect.py      # PDF numérique ou scanné ?
+│   ├── loader.py      # extraction complète (détection, OCR, pages, signets)
 │   ├── pdf_text.py    # extraction PyMuPDF (blocs + polices)
 │   └── ocr.py         # appel OCRmyPDF
 ├── normalize/
@@ -143,10 +163,18 @@ src/audiobook/
 │   ├── chapters.py    # chapitres (signets, motifs, police) et sections exclues
 │   ├── cleaner.py     # orchestration du pipeline de nettoyage
 │   └── writer.py      # écriture des chapitres et de book.json
-└── tts/
-    ├── base.py        # interface TTSEngine (moteur interchangeable)
-    ├── piper_engine.py# moteur Piper (français local)
-    └── segmenter.py   # découpage en segments (1–quelques phrases)
+├── audio/
+│   ├── assemble.py    # silences, assemblage chapitre par chapitre, loudnorm
+│   └── m4b.py         # métadonnées, couverture, chapitres, M4B/MP3
+├── tts/
+│   ├── base.py        # interface TTSEngine (moteur interchangeable)
+│   ├── piper_engine.py# moteur Piper (français local)
+│   ├── parallel.py    # pool de processus pour la synthèse parallèle
+│   └── segmenter.py   # découpage en segments (1–quelques phrases)
+└── ui/
+    ├── service.py     # logique testable (import, relecture, lexique, bibliothèque)
+    ├── jobs.py        # travaux en arrière-plan + progression
+    └── app.py         # interface Gradio
 ```
 
 ## Nettoyage (phase 2)
@@ -194,6 +222,79 @@ Ordre d'application :
 * **Échecs** : un segment qui échoue après 3 tentatives est marqué `failed`, le livre
   continue ; relancer `--from-step tts` ne reprend que les segments en échec.
 
+## Qualité et performances (phase 7)
+
+### Rapport qualité
+
+`clean` et `build` résument le nettoyage et signalent les problèmes :
+
+* caractères en entrée/sortie, caractères retirés avec les en-têtes, pieds et notes ;
+* pages sans texte, chapitres vides, chapitres très courts (< 300 caractères) ou très
+  longs (> 150 000 caractères), pages exclues ignorées ;
+* nombre de nombres convertis en lettres (normalisation) ;
+* segments en échec, détaillés dans l'interface (bouton de reprise).
+
+Le texte nettoyé reste modifiable dans l'onglet **Relire** : la normalisation est
+recalculée paragraphe par paragraphe, ce qui préserve les dialogues (tiret cadratin).
+
+### Synthèse parallèle
+
+`--workers N` (ou `AUDIOBOOK_TTS_WORKERS`) répartit les segments sur plusieurs
+processus Piper (contexte `spawn`, une voix chargée par processus). Par défaut :
+`min(2, cœurs disponibles)`. Le pool n'est utilisé que pour de vrais lots (≥ 8 segments)
+et uniquement avec Piper ; la reprise et les bases SQLite restent dans le processus
+principal.
+
+Mesures sur cette machine (8 cœurs, Piper 1.8, UNIX) : 48 segments (~14 000 caractères)
+en **41,4 s** avec 1 processus, **37,3 s** avec 2 (~10 % plus rapide), 41,9 s avec 4.
+Une synthèse Piper utilise déjà ~3 cœurs (ONNX Runtime) : au-delà de 2 processus, la
+sursouscription annule le gain. Sur un processeur à plus faible parallélisme interne,
+l'accélération est plus nette.
+
+### Ajouter un moteur TTS
+
+1. créer une classe héritant de `TTSEngine` (`tts/base.py`) et implémentant
+   `synthesize`, `list_voices` et `name` ;
+2. la passer au pipeline : `run(pdf, engine=MonMoteur())` (le CLI et l'interface
+   utilisent Piper par défaut) ;
+3. rien d'autre : segmentation, reprise, assemblage et M4B sont indépendants du moteur.
+
+Le hash de reprise inclut `engine.name` et la voix : changer de moteur régénère
+automatiquement les segments concernés.
+
+## Docker
+
+```bash
+docker build -t audiobook .
+docker run --rm -p 7860:7860 -v "$PWD/data:/data" audiobook
+# -> http://127.0.0.1:7860
+```
+
+L'image embarque `ffmpeg`, Tesseract (+ `fra`), OCRmyPDF, Piper et Gradio. Le volume
+`/data` conserve les livres, la base SQLite et la voix (téléchargée au premier démarrage
+si absente). Utilisation en ligne de commande :
+
+```bash
+docker run --rm -v "$PWD/data:/data" -v "$PWD/livres:/livres" audiobook \
+  python -m audiobook build /livres/livre.pdf
+```
+
+## Dépannage
+
+| Symptôme | Cause probable | Solution |
+|---|---|---|
+| `ffmpeg introuvable` | ffmpeg absent | installer ffmpeg, relancer `doctor` |
+| `ocrmypdf` absent / OCR échoue | paquet ou langue `fra` manquants | `sudo apt install ocrmypdf tesseract-ocr-fra` |
+| `Voix ... absente` | modèle non téléchargé | `python -m audiobook download-voice fr_FR-siwis-medium` |
+| PDF protégé par mot de passe | chiffrement | retirer le mot de passe avant l'import |
+| pages vides ou texte tronqué | PDF scanné sans OCR | vérifier le message « PDF détecté comme scanné » ; sinon `--exclude-pages` |
+| chapitres mal découpés | titres non reconnus | corriger les fichiers `chapitre_XX.txt`, puis `--from-step normalize` |
+| progression bloquée à 0 % | première synthèse (chargement du modèle) | patienter ~2 s par segment |
+| interface inaccessible | port occupé | `python -m audiobook ui --port 7861` |
+
+En cas de doute : `python -m audiobook doctor` (outils système, paquets Python, voix,
+langue OCR).
+
 ## Tests
 
 ```bash
@@ -239,9 +340,25 @@ Les PDF de test sont générés par `tests/fixtures/make_fixtures.py` :
   un `gr.Timer` (progression, temps restant).
 * Gradio reste une dépendance optionnelle (`.[ui]`) ; le CLI fonctionne sans lui.
 * Télémétrie Gradio/Hugging Face désactivée par défaut (`GRADIO_ANALYTICS_ENABLED=False`).
+* Le pool de synthèse utilise `spawn` (pas de fork) : SQLite et progression ne sont jamais
+  partagés entre processus ; seuls la voix et le texte transitent.
+* Deux processus par défaut : une synthèse Piper occupe déjà plusieurs cœurs, en ajouter
+  davantage dégrade le débit.
+* `ffmpeg` et `piper-tts` sont vérifiés **avant** la synthèse (échec immédiat, pas après
+  40 minutes de calcul).
+* Les erreurs utilisateur remontent en `AudiobookError` (dont `OcrError`) : code de sortie
+  1 ou 2, message lisible, pas de trace Python.
 
 ## Performances mesurées
 
-* 320 pages extraites : **0,6 s**, **154 Mo** de mémoire maximale (Python + PyMuPDF inclus).
-* Synthèse test (fr_FR-siwis-medium) : ~3,6 s pour un court message en français.
-* Livre de test complet (11 segments, 3 chapitres) : ~18 s la première fois, ~6 s en reprise.
+Environnement : Python 3.13, ffmpeg 7.1, Piper 1.8, 8 cœurs.
+
+* **Extraction** : 300 pages en **0,9 s** ; **nettoyage** 0,2 s ; **normalisation**
+  1,3 s pour 937 000 caractères ; mémoire maximale ~**157 Mo**.
+* **Synthèse** : ~**340 caractères/s** par processus (48 segments en 41,4 s), soit
+  ~**45–50 min** pour un livre de 300 pages (~937 000 caractères), hors assemblage.
+* **Parallélisme** : 41,4 s → 37,3 s avec 2 processus (48 segments, ~10 %).
+* **Assemblage + M4B** : quelques secondes par heure d'audio (AAC mono 64 kbit/s).
+* **Livre de test** (11 segments, 3 chapitres) : ~18 s la première fois, ~6 s en reprise
+  (0 segment régénéré) ; éditer un paragraphe ne régénère qu'un segment.
+* **Voix** : un court message de test prend ~3,6 s (dont chargement du modèle).
