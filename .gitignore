@@ -48,3 +48,11 @@ HISTORY_REBUILD.txt
 # Modèles vocaux téléchargés localement
 /models/
 /models_cache/
+*.bin
+*.ggml
+*.weights
+*.params
+*.pkl
+*.pickle
+*.joblib
+.cache/huggingface/
