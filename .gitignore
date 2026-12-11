@@ -18,3 +18,33 @@ data/
 # Fichiers temporaires
 *.log
 .DS_Store
+
+# Fichiers locaux sensibles et rapports de travail
+.env
+.env.*
+!.env.example
+!.env.*.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+HISTORY_REBUILD.txt
+
+# Poids et fichiers de modèles d’intelligence artificielle
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.gguf
+*.tflite
+*.h5
+*.keras
+*.model
+
+# Modèles vocaux téléchargés localement
+/models/
+/models_cache/
